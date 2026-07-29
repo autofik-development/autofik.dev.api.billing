@@ -1,0 +1,83 @@
+import {
+  Injectable,
+  Logger,
+  OnModuleDestroy,
+  OnModuleInit,
+} from '@nestjs/common';
+import * as amqplib from 'amqplib';
+import { rabbitmqConfig } from '../config/rabbitmqConfig';
+
+@Injectable()
+export class RabbitMQService implements OnModuleInit, OnModuleDestroy {
+  private readonly logger = new Logger(RabbitMQService.name);
+  private readonly config = rabbitmqConfig();
+  private connection?: amqplib.ChannelModel;
+  private channel?: amqplib.Channel;
+
+  async onModuleInit(): Promise<void> {
+    this.connection = await amqplib.connect(this.config.uri);
+    this.connection.on('error', (error: Error) =>
+      this.logger.error(`RabbitMQ connection error: ${error.message}`),
+    );
+    this.connection.on('close', () =>
+      this.logger.warn('RabbitMQ connection closed'),
+    );
+
+    this.channel = await this.connection.createChannel();
+    await this.channel.assertExchange(this.config.exchange, 'topic', {
+      durable: true,
+    });
+
+    this.logger.log(
+      `Connected to RabbitMQ (exchange: ${this.config.exchange})`,
+    );
+  }
+
+  async onModuleDestroy(): Promise<void> {
+    await this.channel?.close();
+    await this.connection?.close();
+  }
+
+  publish(routingKey: string, payload: unknown): void {
+    const channel = this.requireChannel();
+    channel.publish(
+      this.config.exchange,
+      routingKey,
+      Buffer.from(JSON.stringify(payload)),
+      { contentType: 'application/json', persistent: true },
+    );
+  }
+
+  async subscribe(
+    queue: string,
+    routingKey: string,
+    handler: (payload: unknown) => Promise<void> | void,
+  ): Promise<void> {
+    const channel = this.requireChannel();
+    await channel.assertQueue(queue, { durable: true });
+    await channel.bindQueue(queue, this.config.exchange, routingKey);
+
+    await channel.consume(queue, (message) => {
+      if (!message) {
+        return;
+      }
+
+      void Promise.resolve(handler(JSON.parse(message.content.toString())))
+        .then(() => channel.ack(message))
+        .catch((error) => {
+          this.logger.error(
+            `Error handling message from ${queue}: ${error instanceof Error ? error.message : error}`,
+          );
+          channel.nack(message, false, false);
+        });
+    });
+  }
+
+  private requireChannel(): amqplib.Channel {
+    if (!this.channel) {
+      throw new Error('RabbitMQ channel is not initialized');
+    }
+
+    return this.channel;
+  }
+}
