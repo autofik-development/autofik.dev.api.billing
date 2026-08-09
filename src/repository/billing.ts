@@ -6,6 +6,7 @@ import {
   Billing,
   BillingEntity,
   CreateBillingInput,
+  CreateBillingRequestInput,
 } from '../entities/billing';
 import { BillingStatus } from '../enum';
 
@@ -19,14 +20,126 @@ export class BillingRepository {
   async create(input: CreateBillingInput): Promise<Billing> {
     const billing = this.billingRepository.create({
       userId: input.userId,
+      subscriptionId: input.subscriptionId,
+      planId: input.planId,
+      tier: input.tier,
+      expAt: input.expAt ? new Date(input.expAt) : undefined,
       amount: input.amount,
       currency: input.currency,
       description: input.description,
       status: 'PENDING',
       dueAt: input.dueAt ? new Date(input.dueAt) : undefined,
+      billingPeriod: input.billingPeriod,
+      sourceEventId: input.sourceEventId,
+      tokenBalance: input.tokenBalance,
     });
 
     const saved = await this.billingRepository.save(billing);
+    return this.toBilling(saved);
+  }
+
+  async createIfNotExists(
+    input: CreateBillingInput,
+    status: BillingStatus,
+  ): Promise<Billing | undefined> {
+    if (input.subscriptionId && input.billingPeriod) {
+      const existing = await this.billingRepository.findOneBy({
+        subscriptionId: input.subscriptionId,
+        billingPeriod: input.billingPeriod,
+      });
+
+      if (existing) {
+        return undefined;
+      }
+    }
+
+    const billing = this.billingRepository.create({
+      userId: input.userId,
+      subscriptionId: input.subscriptionId,
+      planId: input.planId,
+      tier: input.tier,
+      expAt: input.expAt ? new Date(input.expAt) : undefined,
+      amount: input.amount,
+      currency: input.currency,
+      description: input.description,
+      status,
+      dueAt: input.dueAt ? new Date(input.dueAt) : undefined,
+      paidAt: status === 'PAID' ? new Date() : undefined,
+      billingPeriod: input.billingPeriod,
+      sourceEventId: input.sourceEventId,
+      tokenBalance: input.tokenBalance,
+    });
+
+    try {
+      const saved = await this.billingRepository.save(billing);
+      return this.toBilling(saved);
+    } catch (error) {
+      if (this.isDuplicateSourceEvent(error)) {
+        return undefined;
+      }
+
+      throw error;
+    }
+  }
+
+  async createRequest(input: CreateBillingRequestInput): Promise<Billing> {
+    const billing = this.billingRepository.create({
+      userId: input.userId,
+      subscriptionId: input.subscriptionId,
+      planId: input.planId,
+      tier: input.tier,
+      tokenCredit: input.tokenCredit,
+      expAt: new Date(input.expAt),
+      amount: input.amount,
+      currency: input.currency,
+      status: 'PENDING',
+      dueAt: new Date(input.expAt),
+      billingState: input.billingState,
+    });
+
+    const saved = await this.billingRepository.save(billing);
+    return this.toBilling(saved);
+  }
+
+  async findLatestBySubscriptionId(
+    subscriptionId: string,
+    status?: BillingStatus,
+  ): Promise<Billing | undefined> {
+    const billings = await this.billingRepository.find({
+      where: status ? { subscriptionId, status } : { subscriptionId },
+    });
+
+    const latest = billings.sort(
+      (left, right) => right.createdAt.getTime() - left.createdAt.getTime(),
+    )[0];
+
+    return latest ? this.toBilling(latest) : undefined;
+  }
+
+  async findPendingRequestBySubscriptionId(
+    subscriptionId: string,
+  ): Promise<Billing | undefined> {
+    const billings = await this.billingRepository.find({
+      where: { subscriptionId, status: 'PENDING' },
+    });
+
+    const pendingRequest = billings.find((billing) => !!billing.billingState);
+    return pendingRequest ? this.toBilling(pendingRequest) : undefined;
+  }
+
+  async reject(id: string, reason: string): Promise<Billing | undefined> {
+    const billing = await this.billingRepository.findOneBy(this.byObjectId(id));
+
+    if (!billing) {
+      return undefined;
+    }
+
+    const updated = this.billingRepository.merge(billing, {
+      status: 'FAILED',
+      rejectionReason: reason,
+    });
+
+    const saved = await this.billingRepository.save(updated);
     return this.toBilling(saved);
   }
 
@@ -61,6 +174,7 @@ export class BillingRepository {
   async updateStatus(
     id: string,
     status: BillingStatus,
+    tokenBalance?: number,
   ): Promise<Billing | undefined> {
     const billing = await this.billingRepository.findOneBy(this.byObjectId(id));
 
@@ -71,6 +185,7 @@ export class BillingRepository {
     const updated = this.billingRepository.merge(billing, {
       status,
       paidAt: status === 'PAID' ? new Date() : billing.paidAt,
+      tokenBalance: tokenBalance ?? billing.tokenBalance,
     });
 
     const saved = await this.billingRepository.save(updated);
@@ -81,12 +196,22 @@ export class BillingRepository {
     return {
       id: billing.id.toHexString(),
       userId: billing.userId,
+      subscriptionId: billing.subscriptionId,
+      planId: billing.planId,
+      tier: billing.tier,
+      tokenCredit: billing.tokenCredit,
+      tokenBalance: billing.tokenBalance,
+      expAt: this.toOptionalISOString(billing.expAt),
       amount: billing.amount,
       currency: billing.currency,
       description: billing.description,
       status: billing.status,
       dueAt: this.toOptionalISOString(billing.dueAt),
       paidAt: this.toOptionalISOString(billing.paidAt),
+      billingPeriod: billing.billingPeriod,
+      sourceEventId: billing.sourceEventId,
+      billingState: billing.billingState,
+      rejectionReason: billing.rejectionReason,
       createdAt: billing.createdAt.toISOString(),
       updatedAt: billing.updatedAt.toISOString(),
     };
@@ -98,5 +223,9 @@ export class BillingRepository {
 
   private toOptionalISOString(value: Date | undefined): string | undefined {
     return value ? value.toISOString() : undefined;
+  }
+
+  private isDuplicateSourceEvent(error: unknown): boolean {
+    return (error as { code?: number } | undefined)?.code === 11000;
   }
 }

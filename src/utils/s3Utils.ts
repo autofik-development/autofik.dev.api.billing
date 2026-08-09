@@ -1,0 +1,69 @@
+import { PutObjectCommand, S3Client } from '@aws-sdk/client-s3';
+import { BadRequestException, Injectable } from '@nestjs/common';
+import { randomUUID } from 'crypto';
+import { extname } from 'path';
+import { s3Config } from '../config/s3Config';
+
+export interface UploadedReceipt {
+  receiptKey: string;
+  receiptUrl: string;
+}
+
+export interface UploadableFile {
+  originalname: string;
+  mimetype: string;
+  buffer: Buffer;
+  size: number;
+}
+
+@Injectable()
+export class S3Service {
+  private readonly config = s3Config();
+  private readonly client = new S3Client({
+    region: this.config.region,
+    endpoint: this.config.endpoint,
+    forcePathStyle: this.config.forcePathStyle,
+    credentials:
+      this.config.accessKeyId && this.config.secretAccessKey
+        ? {
+            accessKeyId: this.config.accessKeyId,
+            secretAccessKey: this.config.secretAccessKey,
+          }
+        : undefined,
+  });
+
+  async uploadPaymentReceipt(file: UploadableFile): Promise<UploadedReceipt> {
+    if (!this.config.bucket) {
+      throw new BadRequestException('AWS_S3_BUCKET is required');
+    }
+
+    const key = this.buildReceiptKey(file.originalname);
+
+    await this.client.send(
+      new PutObjectCommand({
+        Bucket: this.config.bucket,
+        Key: key,
+        Body: file.buffer,
+        ContentType: file.mimetype,
+      }),
+    );
+
+    return {
+      receiptKey: key,
+      receiptUrl: this.buildReceiptUrl(key),
+    };
+  }
+
+  private buildReceiptKey(originalName: string): string {
+    const extension = extname(originalName).toLowerCase();
+    return `billing-receipts/${new Date().toISOString().slice(0, 10)}/${randomUUID()}${extension}`;
+  }
+
+  private buildReceiptUrl(key: string): string {
+    if (this.config.publicUrl) {
+      return `${this.config.publicUrl.replace(/\/$/, '')}/${key}`;
+    }
+
+    return `https://${this.config.bucket}.s3.${this.config.region}.amazonaws.com/${key}`;
+  }
+}
