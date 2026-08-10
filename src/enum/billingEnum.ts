@@ -3,7 +3,8 @@ export type BillingStatus =
   | 'PAID'
   | 'FAILED'
   | 'CANCELLED'
-  | 'REFUNDED';
+  | 'REFUNDED'
+  | 'EXPIRED';
 
 export type PlanTier = 'FREE' | 'STARTER' | 'STANDARD' | 'PRO';
 

@@ -1,7 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { ObjectId } from 'mongodb';
-import { MongoRepository } from 'typeorm';
+import { In, MongoRepository } from 'typeorm';
 import {
   Billing,
   BillingEntity,
@@ -31,6 +31,7 @@ export class BillingRepository {
       dueAt: input.dueAt ? new Date(input.dueAt) : undefined,
       billingPeriod: input.billingPeriod,
       sourceEventId: input.sourceEventId,
+      tokenCredit: input.tokenCredit,
       tokenBalance: input.tokenBalance,
     });
 
@@ -67,6 +68,7 @@ export class BillingRepository {
       paidAt: status === 'PAID' ? new Date() : undefined,
       billingPeriod: input.billingPeriod,
       sourceEventId: input.sourceEventId,
+      tokenCredit: input.tokenCredit,
       tokenBalance: input.tokenBalance,
     });
 
@@ -103,10 +105,11 @@ export class BillingRepository {
 
   async findLatestBySubscriptionId(
     subscriptionId: string,
-    status?: BillingStatus,
+    status?: BillingStatus | BillingStatus[],
   ): Promise<Billing | undefined> {
+    const statusFilter = Array.isArray(status) ? In(status) : status;
     const billings = await this.billingRepository.find({
-      where: status ? { subscriptionId, status } : { subscriptionId },
+      where: statusFilter ? { subscriptionId, status: statusFilter } : { subscriptionId },
     });
 
     const latest = billings.sort(
@@ -114,6 +117,34 @@ export class BillingRepository {
     )[0];
 
     return latest ? this.toBilling(latest) : undefined;
+  }
+
+  /** Distinct subscriptionIds that currently have at least one PAID billing row. */
+  async findActiveSubscriptionIds(): Promise<string[]> {
+    const billings = await this.billingRepository.find({
+      where: { status: 'PAID' },
+    });
+
+    const ids = new Set<string>();
+    for (const billing of billings) {
+      if (billing.subscriptionId) {
+        ids.add(billing.subscriptionId);
+      }
+    }
+
+    return Array.from(ids);
+  }
+
+  async markExpired(id: string): Promise<Billing | undefined> {
+    const billing = await this.billingRepository.findOneBy(this.byObjectId(id));
+
+    if (!billing) {
+      return undefined;
+    }
+
+    const updated = this.billingRepository.merge(billing, { status: 'EXPIRED' });
+    const saved = await this.billingRepository.save(updated);
+    return this.toBilling(saved);
   }
 
   async findPendingRequestBySubscriptionId(

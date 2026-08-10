@@ -52,3 +52,11 @@ export interface SubscriptionRequestPendingEvent {
   expAt: string;
   requestedAt: string;
 }
+
+export interface SubscriptionExpiredEvent {
+  eventType: Extract<SubscriptionEventType, 'subscription.expired'>;
+  eventId: string;
+  subscriptionId: string;
+  userId: string;
+  expiredAt: string;
+}

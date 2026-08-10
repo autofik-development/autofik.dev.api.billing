@@ -109,6 +109,7 @@ export interface CreateBillingInput {
   subscriptionId?: string;
   planId?: string;
   tier?: string;
+  tokenCredit?: number;
   tokenBalance?: number;
   expAt?: string;
   amount: number;

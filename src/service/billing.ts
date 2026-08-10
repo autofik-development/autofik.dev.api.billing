@@ -4,12 +4,15 @@ import {
   Injectable,
   Logger,
   NotFoundException,
+  OnModuleDestroy,
+  OnModuleInit,
 } from '@nestjs/common';
 import { randomUUID } from 'crypto';
 import { Billing, CreateBillingInput } from '../entities/billing';
 import { PaymentTransaction } from '../entities/payment';
 import {
   SubscriptionApprovedEvent,
+  SubscriptionExpiredEvent,
   SubscriptionRequestPendingEvent,
 } from '../entities/subscriptionEvent';
 import { BillingStatus, UserRole } from '../enum';
@@ -23,9 +26,17 @@ const CACHE_TTL_SECONDS = 60;
 // TODO(pre-production): re-add the 7-day renewal window gate, removed for local dev testing.
 // See docs/architecture/rabbitmq-integration-tasks.md "Renewal timing rules".
 
+/** Statuses that represent "the last known plan snapshot" for a subscription, whether or not it's currently within its paid period. */
+const ACTIVE_SNAPSHOT_STATUSES: BillingStatus[] = ['PAID', 'EXPIRED'];
+
+const EXPIRY_CHECK_INTERVAL_MS = Number(
+  process.env.BILLING_EXPIRY_CHECK_INTERVAL_MS ?? 60 * 1000,
+);
+
 @Injectable()
-export class BillingService {
+export class BillingService implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(BillingService.name);
+  private intervalId?: NodeJS.Timeout;
 
   constructor(
     private readonly billingRepository: BillingRepository,
@@ -34,6 +45,22 @@ export class BillingService {
     private readonly medusaPlanService: MedusaPlanService,
     private readonly paymentService: PaymentService,
   ) {}
+
+  async onModuleInit(): Promise<void> {
+    this.intervalId = setInterval(
+      () => void this.checkExpirations(),
+      EXPIRY_CHECK_INTERVAL_MS,
+    );
+    this.logger.log(
+      `Subscription expiry checker initialized (interval=${EXPIRY_CHECK_INTERVAL_MS}ms)`,
+    );
+  }
+
+  async onModuleDestroy(): Promise<void> {
+    if (this.intervalId) {
+      clearInterval(this.intervalId);
+    }
+  }
 
   async create(input: CreateBillingInput): Promise<Billing> {
     const billing = await this.billingRepository.create(input);
@@ -60,6 +87,7 @@ export class BillingService {
         dueAt: event.expAt,
         billingPeriod: this.derivePeriod(event.startAt),
         sourceEventId: event.eventId,
+        tokenCredit: event.tokensGranted,
         tokenBalance: event.tokensGranted,
       },
       'PAID',
@@ -77,6 +105,56 @@ export class BillingService {
 
   private derivePeriod(dateIso: string): string {
     return dateIso.slice(0, 7);
+  }
+
+  private async checkExpirations(): Promise<void> {
+    const subscriptionIds = await this.billingRepository.findActiveSubscriptionIds();
+    const now = new Date();
+
+    for (const subscriptionId of subscriptionIds) {
+      try {
+        await this.expireIfPastDue(subscriptionId, now);
+      } catch (error) {
+        this.logger.error(
+          `Failed to check expiration for subscription ${subscriptionId}: ${error instanceof Error ? error.message : error}`,
+        );
+      }
+    }
+  }
+
+  private async expireIfPastDue(subscriptionId: string, now: Date): Promise<void> {
+    const latest = await this.billingRepository.findLatestBySubscriptionId(
+      subscriptionId,
+      'PAID',
+    );
+
+    if (!latest || !latest.expAt || new Date(latest.expAt).getTime() >= now.getTime()) {
+      return;
+    }
+
+    const expired = await this.billingRepository.markExpired(latest.id);
+    if (!expired) {
+      return;
+    }
+
+    await this.redisService.del(this.cacheKey(expired.id));
+    this.publishExpired(expired, now);
+  }
+
+  private publishExpired(billing: Billing, expiredAt: Date): void {
+    if (!billing.subscriptionId) {
+      return;
+    }
+
+    const event: SubscriptionExpiredEvent = {
+      eventType: 'subscription.expired',
+      eventId: randomUUID(),
+      subscriptionId: billing.subscriptionId,
+      userId: billing.userId,
+      expiredAt: expiredAt.toISOString(),
+    };
+
+    this.rabbitMQService.publish('billing.subscription_expired', event);
   }
 
   async requestRenewal(userId: string, subscriptionId: string): Promise<Billing> {
@@ -128,13 +206,20 @@ export class BillingService {
 
     const plan = await this.medusaPlanService.getPlan(planId, userRole);
 
+    // If the current snapshot already lapsed, changing plans also renews it —
+    // there's no still-valid cycle left to just swap the plan on.
+    const stillWithinCycle = new Date(snapshot.expAt).getTime() > Date.now();
+    const expAt = stillWithinCycle
+      ? new Date(snapshot.expAt)
+      : this.calculateExpiration(new Date(), plan.billingCycle);
+
     const billing = await this.billingRepository.createRequest({
       userId: snapshot.userId,
       subscriptionId,
       planId: plan.id,
       tier: plan.tier,
       tokenCredit: plan.tokenCredit,
-      expAt: snapshot.expAt,
+      expAt: expAt.toISOString(),
       amount: plan.price,
       currency: plan.currency ?? snapshot.currency,
       billingState: 'PLAN_CHANGE',
@@ -158,7 +243,7 @@ export class BillingService {
     const previous = pending.subscriptionId
       ? await this.billingRepository.findLatestBySubscriptionId(
           pending.subscriptionId,
-          'PAID',
+          ACTIVE_SNAPSHOT_STATUSES,
         )
       : undefined;
     const newTokenBalance = (previous?.tokenBalance ?? 0) + (pending.tokenCredit ?? 0);
@@ -203,7 +288,7 @@ export class BillingService {
   ): Promise<Billing> {
     const snapshot = await this.billingRepository.findLatestBySubscriptionId(
       subscriptionId,
-      'PAID',
+      ACTIVE_SNAPSHOT_STATUSES,
     );
 
     if (!snapshot) {
