@@ -6,7 +6,7 @@ import {
   ObjectIdColumn,
   UpdateDateColumn,
 } from 'typeorm';
-import type { BillingStatus } from '../enum';
+import type { BillingRequestType, BillingStatus } from '../enum';
 
 @Entity('billings')
 export class BillingEntity {
@@ -15,6 +15,25 @@ export class BillingEntity {
 
   @Column()
   userId!: string;
+
+  @Column({ nullable: true })
+  subscriptionId?: string;
+
+  @Column({ nullable: true })
+  planId?: string;
+
+  @Column({ nullable: true })
+  tier?: string;
+
+  @Column({ nullable: true })
+  tokenCredit?: number;
+
+  /** Running total token balance for this subscription, as of this row. Billing's own copy (source of truth); Subscription mirrors it. */
+  @Column({ nullable: true })
+  tokenBalance?: number;
+
+  @Column({ nullable: true })
+  expAt?: Date;
 
   @Column()
   amount!: number;
@@ -34,6 +53,27 @@ export class BillingEntity {
   @Column({ nullable: true })
   paidAt?: Date;
 
+  @Column({ nullable: true })
+  billingPeriod?: string;
+
+  // NOTE: no unique index here. TypeORM's MongoDB driver writes an explicit
+  // null for unset optional columns instead of omitting the key, which
+  // defeats Mongo's sparse-index null exclusion and collides across
+  // unrelated rows that never set sourceEventId (e.g. createRequest()).
+  // Duplicate inbound-event protection is enforced in application code via
+  // BillingRepository.createIfNotExists()'s pre-insert lookup instead.
+  // TODO(pre-production): revisit a real DB-level guard, e.g. a manually
+  // created partial index (MongoDB partialFilterExpression) applied outside
+  // TypeORM's synchronize, which doesn't support partial indexes.
+  @Column({ nullable: true })
+  sourceEventId?: string;
+
+  @Column({ nullable: true })
+  billingState?: BillingRequestType;
+
+  @Column({ nullable: true })
+  rejectionReason?: string;
+
   @CreateDateColumn()
   createdAt!: Date;
 
@@ -44,20 +84,50 @@ export class BillingEntity {
 export interface Billing {
   id: string;
   userId: string;
+  subscriptionId?: string;
+  planId?: string;
+  tier?: string;
+  tokenCredit?: number;
+  tokenBalance?: number;
+  expAt?: string;
   amount: number;
   currency: string;
   description?: string;
   status: BillingStatus;
   dueAt?: string;
   paidAt?: string;
+  billingPeriod?: string;
+  sourceEventId?: string;
+  billingState?: BillingRequestType;
+  rejectionReason?: string;
   createdAt: string;
   updatedAt: string;
 }
 
 export interface CreateBillingInput {
   userId: string;
+  subscriptionId?: string;
+  planId?: string;
+  tier?: string;
+  tokenCredit?: number;
+  tokenBalance?: number;
+  expAt?: string;
   amount: number;
   currency: string;
   description?: string;
   dueAt?: string;
+  billingPeriod?: string;
+  sourceEventId?: string;
+}
+
+export interface CreateBillingRequestInput {
+  userId: string;
+  subscriptionId: string;
+  planId: string;
+  tier: string;
+  tokenCredit?: number;
+  expAt: string;
+  amount: number;
+  currency: string;
+  billingState: BillingRequestType;
 }
