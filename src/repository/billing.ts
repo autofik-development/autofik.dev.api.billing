@@ -1,7 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { ObjectId } from 'mongodb';
-import { In, MongoRepository } from 'typeorm';
+import { MongoRepository } from 'typeorm';
 import {
   Billing,
   BillingEntity,
@@ -107,12 +107,21 @@ export class BillingRepository {
     subscriptionId: string,
     status?: BillingStatus | BillingStatus[],
   ): Promise<Billing | undefined> {
-    const statusFilter = Array.isArray(status) ? In(status) : status;
+    const allowedStatuses = Array.isArray(status)
+      ? new Set(status)
+      : status
+        ? new Set([status])
+        : undefined;
+
     const billings = await this.billingRepository.find({
-      where: statusFilter ? { subscriptionId, status: statusFilter } : { subscriptionId },
+      where: { subscriptionId },
     });
 
-    const latest = billings.sort(
+    const matching = allowedStatuses
+      ? billings.filter((billing) => allowedStatuses.has(billing.status))
+      : billings;
+
+    const latest = matching.sort(
       (left, right) => right.createdAt.getTime() - left.createdAt.getTime(),
     )[0];
 
