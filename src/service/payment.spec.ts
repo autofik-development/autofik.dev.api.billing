@@ -1,0 +1,220 @@
+import {
+  BadRequestException,
+  ForbiddenException,
+  NotFoundException,
+} from '@nestjs/common';
+import { Billing } from '../entities/billing';
+import { PaymentTransaction } from '../entities/payment';
+import { BillingRepository } from '../repository/billing';
+import { PaymentRepository } from '../repository/payment';
+import { S3Service, UploadableFile } from '../utils/s3Utils';
+import { PaymentService } from './payment';
+
+describe('PaymentService', () => {
+  let service: PaymentService;
+  let paymentRepository: jest.Mocked<PaymentRepository>;
+  let billingRepository: jest.Mocked<BillingRepository>;
+  let s3Service: jest.Mocked<S3Service>;
+
+  const validBillingId = '507f1f77bcf86cd799439011';
+
+  const pendingBilling: Billing = {
+    id: validBillingId,
+    userId: 'user-1',
+    subscriptionId: 'sub-1',
+    planId: 'plan-1',
+    tier: 'Standard',
+    amount: 20,
+    currency: 'USD',
+    status: 'PENDING',
+    billingState: 'RENEWAL',
+    createdAt: new Date().toISOString(),
+    updatedAt: new Date().toISOString(),
+  };
+
+  beforeEach(() => {
+    paymentRepository = {
+      createPayment: jest.fn(),
+      findLatestForBilling: jest.fn(),
+      updatePaymentStatus: jest.fn(),
+    } as unknown as jest.Mocked<PaymentRepository>;
+
+    billingRepository = {
+      findById: jest.fn(),
+    } as unknown as jest.Mocked<BillingRepository>;
+
+    s3Service = {
+      uploadPaymentReceipt: jest.fn(),
+    } as unknown as jest.Mocked<S3Service>;
+
+    service = new PaymentService(
+      paymentRepository,
+      billingRepository,
+      s3Service,
+    );
+  });
+
+  afterEach(() => {
+    jest.clearAllMocks();
+  });
+
+  describe('submitPayment', () => {
+    it('throws BadRequestException for a malformed billingId', async () => {
+      await expect(
+        service.submitPayment('user-1', { billingId: 'not-an-object-id' }),
+      ).rejects.toThrow(BadRequestException);
+    });
+
+    it('throws NotFoundException when the billing row does not exist', async () => {
+      billingRepository.findById.mockResolvedValue(undefined);
+
+      await expect(
+        service.submitPayment('user-1', { billingId: validBillingId }),
+      ).rejects.toThrow(NotFoundException);
+    });
+
+    it('throws ForbiddenException when the billing row belongs to another user', async () => {
+      billingRepository.findById.mockResolvedValue(pendingBilling);
+
+      await expect(
+        service.submitPayment('someone-else', { billingId: validBillingId }),
+      ).rejects.toThrow(ForbiddenException);
+    });
+
+    it('throws BadRequestException when the billing row is not a pending request', async () => {
+      billingRepository.findById.mockResolvedValue({
+        ...pendingBilling,
+        status: 'PAID',
+      });
+
+      await expect(
+        service.submitPayment('user-1', { billingId: validBillingId }),
+      ).rejects.toThrow(BadRequestException);
+    });
+
+    it('throws BadRequestException when neither receipt nor transactionHash is provided', async () => {
+      billingRepository.findById.mockResolvedValue(pendingBilling);
+
+      await expect(
+        service.submitPayment('user-1', { billingId: validBillingId }),
+      ).rejects.toThrow(BadRequestException);
+    });
+
+    it('uploads the receipt file and creates a payment from the uploaded URL', async () => {
+      billingRepository.findById.mockResolvedValue(pendingBilling);
+      s3Service.uploadPaymentReceipt.mockResolvedValue({
+        receiptKey: 'billing-receipts/2026-08-14/abc.png',
+        receiptUrl:
+          'https://bucket.s3.amazonaws.com/billing-receipts/2026-08-14/abc.png',
+      });
+      const createdPayment: PaymentTransaction = {
+        id: 'payment-1',
+        billingId: validBillingId,
+        userId: 'user-1',
+        amount: 20,
+        currency: 'USD',
+        status: 'SUCCESS',
+        receiptUrl:
+          'https://bucket.s3.amazonaws.com/billing-receipts/2026-08-14/abc.png',
+        receiptKey: 'billing-receipts/2026-08-14/abc.png',
+        createdAt: new Date().toISOString(),
+      };
+      paymentRepository.createPayment.mockResolvedValue(createdPayment);
+
+      const file: UploadableFile = {
+        originalname: 'receipt.png',
+        mimetype: 'image/png',
+        buffer: Buffer.from('fake'),
+        size: 4,
+      };
+
+      const result = await service.submitPayment(
+        'user-1',
+        { billingId: validBillingId },
+        file,
+      );
+
+      expect(s3Service.uploadPaymentReceipt).toHaveBeenCalledWith(file);
+      expect(paymentRepository.createPayment).toHaveBeenCalledWith(
+        expect.objectContaining({
+          billingId: validBillingId,
+          userId: 'user-1',
+          receiptUrl:
+            'https://bucket.s3.amazonaws.com/billing-receipts/2026-08-14/abc.png',
+          receiptKey: 'billing-receipts/2026-08-14/abc.png',
+          status: 'SUCCESS',
+        }),
+      );
+      expect(result).toEqual({
+        billing: pendingBilling,
+        payment: createdPayment,
+      });
+    });
+
+    it('accepts a transactionHash without a receipt file', async () => {
+      billingRepository.findById.mockResolvedValue(pendingBilling);
+      const createdPayment: PaymentTransaction = {
+        id: 'payment-1',
+        billingId: validBillingId,
+        userId: 'user-1',
+        amount: 20,
+        currency: 'USD',
+        status: 'SUCCESS',
+        transactionHash: '0xabc',
+        createdAt: new Date().toISOString(),
+      };
+      paymentRepository.createPayment.mockResolvedValue(createdPayment);
+
+      const result = await service.submitPayment('user-1', {
+        billingId: validBillingId,
+        transactionHash: '0xabc',
+      });
+
+      expect(s3Service.uploadPaymentReceipt).not.toHaveBeenCalled();
+      expect(paymentRepository.createPayment).toHaveBeenCalledWith(
+        expect.objectContaining({
+          transactionHash: '0xabc',
+          status: 'SUCCESS',
+        }),
+      );
+      expect(result.payment).toBe(createdPayment);
+    });
+  });
+
+  describe('findLatestForBilling', () => {
+    it('delegates to the repository', async () => {
+      const payment: PaymentTransaction = {
+        id: 'payment-1',
+        billingId: validBillingId,
+        userId: 'user-1',
+        amount: 20,
+        currency: 'USD',
+        status: 'SUCCESS',
+        createdAt: new Date().toISOString(),
+      };
+      paymentRepository.findLatestForBilling.mockResolvedValue(payment);
+
+      const result = await service.findLatestForBilling(validBillingId);
+
+      expect(paymentRepository.findLatestForBilling).toHaveBeenCalledWith(
+        validBillingId,
+      );
+      expect(result).toBe(payment);
+    });
+  });
+
+  describe('updatePaymentStatus', () => {
+    it('delegates to the repository', async () => {
+      const paidAt = new Date();
+      paymentRepository.updatePaymentStatus.mockResolvedValue(undefined);
+
+      await service.updatePaymentStatus('payment-1', 'SUCCESS', paidAt);
+
+      expect(paymentRepository.updatePaymentStatus).toHaveBeenCalledWith(
+        'payment-1',
+        'SUCCESS',
+        paidAt,
+      );
+    });
+  });
+});

@@ -118,6 +118,7 @@ export interface CreateBillingInput {
   dueAt?: string;
   billingPeriod?: string;
   sourceEventId?: string;
+  billingState?: BillingRequestType;
 }
 
 export interface CreateBillingRequestInput {

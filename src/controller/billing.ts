@@ -32,7 +32,7 @@ const USER_ID_HEADER = {
 const USER_ROLE_HEADER = {
   name: 'x-user-role',
   required: false,
-  description: 'GARAGE | MECHANIC | CUSTOM',
+  description: "Caller's role (e.g. GARAGE | MECHANIC | CUSTOM)",
 };
 
 @ApiTags('billings')
@@ -235,13 +235,5 @@ export class AdminBillingController {
 function toUserRole(value?: string): UserRole | undefined {
   const normalized = value?.trim().toUpperCase();
 
-  if (
-    normalized === 'GARAGE' ||
-    normalized === 'MECHANIC' ||
-    normalized === 'CUSTOM'
-  ) {
-    return normalized;
-  }
-
-  return undefined;
+  return normalized || undefined;
 }

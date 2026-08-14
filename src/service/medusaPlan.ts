@@ -131,7 +131,9 @@ export class MedusaPlanService {
     return {
       id: plan.id,
       tier: this.toTier(plan.tier ?? metadata.tier, plan.key),
-      userRole: this.toUserRole(plan.role ?? metadata.user_role ?? metadata.userRole),
+      userRole: this.toUserRole(
+        plan.role ?? metadata.user_role ?? metadata.userRole,
+      ),
       price: Number(plan.price ?? 0),
       currency: plan.currency_code?.toUpperCase(),
       tokenCredit: this.toOptionalNumber(
@@ -158,15 +160,7 @@ export class MedusaPlanService {
       .trim()
       .toUpperCase();
 
-    if (
-      normalized === 'GARAGE' ||
-      normalized === 'MECHANIC' ||
-      normalized === 'CUSTOM'
-    ) {
-      return normalized;
-    }
-
-    return undefined;
+    return normalized || undefined;
   }
 
   private toTier(value: unknown, fallbackKey?: string): PlanTier {
@@ -174,20 +168,15 @@ export class MedusaPlanService {
       .trim()
       .toUpperCase();
 
-    if (
-      normalized === 'FREE' ||
-      normalized === 'STARTER' ||
-      normalized === 'STANDARD' ||
-      normalized === 'PRO'
-    ) {
-      return normalized;
-    }
+    const tierByNormalized: Record<string, PlanTier> = {
+      FREE: 'Free',
+      STARTER: 'Starter',
+      STANDARD: 'Standard',
+      PRO: 'Pro',
+      BUSINESS: 'Pro',
+    };
 
-    if (normalized === 'BUSINESS') {
-      return 'PRO';
-    }
-
-    return 'STANDARD';
+    return tierByNormalized[normalized] ?? 'Standard';
   }
 
   private toBillingCycle(

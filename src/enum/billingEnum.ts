@@ -6,12 +6,12 @@ export type BillingStatus =
   | 'REFUNDED'
   | 'EXPIRED';
 
-export type PlanTier = 'FREE' | 'STARTER' | 'STANDARD' | 'PRO';
+export type PlanTier = 'Free' | 'Starter' | 'Standard' | 'Pro';
 
 export type BillingCycle = 'MONTHLY' | 'YEARLY';
 
-export type BillingRequestType = 'RENEWAL' | 'PLAN_CHANGE';
+export type BillingRequestType = 'CREATE' | 'RENEWAL' | 'PLAN_CHANGE';
 
 export type PaymentStatus = 'PENDING' | 'SUCCESS' | 'FAILED';
 
-export type UserRole = 'GARAGE' | 'MECHANIC' | 'CUSTOM';
+export type UserRole = string;

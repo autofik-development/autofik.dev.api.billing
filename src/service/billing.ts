@@ -89,6 +89,7 @@ export class BillingService implements OnModuleInit, OnModuleDestroy {
         sourceEventId: event.eventId,
         tokenCredit: event.tokensGranted,
         tokenBalance: event.tokensGranted,
+        billingState: 'CREATE',
       },
       'PAID',
     );
@@ -108,7 +109,8 @@ export class BillingService implements OnModuleInit, OnModuleDestroy {
   }
 
   private async checkExpirations(): Promise<void> {
-    const subscriptionIds = await this.billingRepository.findActiveSubscriptionIds();
+    const subscriptionIds =
+      await this.billingRepository.findActiveSubscriptionIds();
     const now = new Date();
 
     for (const subscriptionId of subscriptionIds) {
@@ -122,13 +124,20 @@ export class BillingService implements OnModuleInit, OnModuleDestroy {
     }
   }
 
-  private async expireIfPastDue(subscriptionId: string, now: Date): Promise<void> {
+  private async expireIfPastDue(
+    subscriptionId: string,
+    now: Date,
+  ): Promise<void> {
     const latest = await this.billingRepository.findLatestBySubscriptionId(
       subscriptionId,
       'PAID',
     );
 
-    if (!latest || !latest.expAt || new Date(latest.expAt).getTime() >= now.getTime()) {
+    if (
+      !latest ||
+      !latest.expAt ||
+      new Date(latest.expAt).getTime() >= now.getTime()
+    ) {
       return;
     }
 
@@ -157,11 +166,20 @@ export class BillingService implements OnModuleInit, OnModuleDestroy {
     this.rabbitMQService.publish('billing.subscription_expired', event);
   }
 
-  async requestRenewal(userId: string, subscriptionId: string): Promise<Billing> {
+  async requestRenewal(
+    userId: string,
+    subscriptionId: string,
+  ): Promise<Billing> {
     const snapshot = await this.getActiveSnapshot(userId, subscriptionId);
     await this.assertNoPendingRequest(subscriptionId);
 
-    const plan = await this.medusaPlanService.getPlan(snapshot.planId!);
+    if (!snapshot.planId) {
+      throw new BadRequestException(
+        'Subscription snapshot is missing a plan id',
+      );
+    }
+
+    const plan = await this.medusaPlanService.getPlan(snapshot.planId);
 
     const baseDate =
       snapshot.expAt && new Date(snapshot.expAt).getTime() > Date.now()
@@ -246,7 +264,8 @@ export class BillingService implements OnModuleInit, OnModuleDestroy {
           ACTIVE_SNAPSHOT_STATUSES,
         )
       : undefined;
-    const newTokenBalance = (previous?.tokenBalance ?? 0) + (pending.tokenCredit ?? 0);
+    const newTokenBalance =
+      (previous?.tokenBalance ?? 0) + (pending.tokenCredit ?? 0);
 
     const updated = await this.billingRepository.updateStatus(
       billingId,
@@ -262,10 +281,7 @@ export class BillingService implements OnModuleInit, OnModuleDestroy {
     return updated;
   }
 
-  async rejectRequest(
-    billingId: string,
-    reason: string,
-  ): Promise<Billing> {
+  async rejectRequest(billingId: string, reason: string): Promise<Billing> {
     await this.getPendingRequest(billingId);
 
     const payment = await this.paymentService.findLatestForBilling(billingId);
@@ -333,7 +349,12 @@ export class BillingService implements OnModuleInit, OnModuleDestroy {
   }
 
   private publishRequestCreated(billing: Billing): void {
-    if (!billing.subscriptionId || !billing.planId || !billing.tier || !billing.expAt) {
+    if (
+      !billing.subscriptionId ||
+      !billing.planId ||
+      !billing.tier ||
+      !billing.expAt
+    ) {
       this.logger.warn(
         `Skipping outbound publish for billing ${billing.id}: incomplete snapshot`,
       );
@@ -355,7 +376,8 @@ export class BillingService implements OnModuleInit, OnModuleDestroy {
       billingId: billing.id,
       subscriptionId: billing.subscriptionId,
       userId: billing.userId,
-      requestType: billing.billingState!,
+      requestType:
+        billing.billingState === 'RENEWAL' ? 'RENEWAL' : 'PLAN_CHANGE',
       planId: billing.planId,
       tier: billing.tier,
       amount: billing.amount,
@@ -373,7 +395,12 @@ export class BillingService implements OnModuleInit, OnModuleDestroy {
     adminId: string,
     approvedAt: Date,
   ): void {
-    if (!billing.subscriptionId || !billing.planId || !billing.tier || !billing.expAt) {
+    if (
+      !billing.subscriptionId ||
+      !billing.planId ||
+      !billing.tier ||
+      !billing.expAt
+    ) {
       this.logger.warn(
         `Skipping outbound publish for billing ${billing.id}: incomplete snapshot`,
       );
