@@ -1,7 +1,7 @@
-import { SubscriptionApprovedEvent } from '../entities/subscriptionEvent';
-import { BillingService } from '../service/billing';
-import { RabbitMQService } from '../utils/rabbitmqUtils';
-import { SubscriptionEventConsumer } from './subscriptionEvent';
+import { SubscriptionApprovedEvent } from '../../src/entities/subscriptionEvent';
+import { BillingService } from '../../src/service/billing';
+import { RabbitMQService } from '../../src/utils/rabbitmqUtils';
+import { SubscriptionEventConsumer } from '../../src/consumer/subscriptionEvent';
 
 describe('SubscriptionEventConsumer', () => {
   let consumer: SubscriptionEventConsumer;

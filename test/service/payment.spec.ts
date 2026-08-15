@@ -3,12 +3,12 @@ import {
   ForbiddenException,
   NotFoundException,
 } from '@nestjs/common';
-import { Billing } from '../entities/billing';
-import { PaymentTransaction } from '../entities/payment';
-import { BillingRepository } from '../repository/billing';
-import { PaymentRepository } from '../repository/payment';
-import { S3Service, UploadableFile } from '../utils/s3Utils';
-import { PaymentService } from './payment';
+import { Billing } from '../../src/entities/billing';
+import { PaymentTransaction } from '../../src/entities/payment';
+import { BillingRepository } from '../../src/repository/billing';
+import { PaymentRepository } from '../../src/repository/payment';
+import { S3Service, UploadableFile } from '../../src/utils/s3Utils';
+import { PaymentService } from '../../src/service/payment';
 
 describe('PaymentService', () => {
   let service: PaymentService;

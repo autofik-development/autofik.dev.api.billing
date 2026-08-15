@@ -4,7 +4,7 @@ import {
   NotFoundException,
   ServiceUnavailableException,
 } from '@nestjs/common';
-import { MedusaPlanService } from './medusaPlan';
+import { MedusaPlanService } from '../../src/service/medusaPlan';
 
 function jsonResponse(status: number, body: unknown): Response {
   return {

@@ -3,15 +3,15 @@ import {
   ForbiddenException,
   NotFoundException,
 } from '@nestjs/common';
-import { Billing } from '../entities/billing';
-import { PaymentTransaction } from '../entities/payment';
-import { SubscriptionApprovedEvent } from '../entities/subscriptionEvent';
-import { BillingRepository } from '../repository/billing';
-import { RabbitMQService } from '../utils/rabbitmqUtils';
-import { RedisService } from '../utils/redisUtils';
-import { BillingService } from './billing';
-import { MedusaPlanService } from './medusaPlan';
-import { PaymentService } from './payment';
+import { Billing } from '../../src/entities/billing';
+import { PaymentTransaction } from '../../src/entities/payment';
+import { SubscriptionApprovedEvent } from '../../src/entities/subscriptionEvent';
+import { BillingRepository } from '../../src/repository/billing';
+import { RabbitMQService } from '../../src/utils/rabbitmqUtils';
+import { RedisService } from '../../src/utils/redisUtils';
+import { BillingService } from '../../src/service/billing';
+import { MedusaPlanService } from '../../src/service/medusaPlan';
+import { PaymentService } from '../../src/service/payment';
 
 describe('BillingService', () => {
   let service: BillingService;
