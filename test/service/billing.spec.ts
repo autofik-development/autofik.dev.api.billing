@@ -159,6 +159,56 @@ describe('BillingService', () => {
     });
   });
 
+  describe('getCurrentSubscription', () => {
+    it('returns the current plan snapshot for the renew-plan screen', async () => {
+      billingRepository.findLatestBySubscriptionId.mockResolvedValue({
+        ...baseBilling,
+        status: 'EXPIRED',
+        tokenBalance: 120,
+      });
+
+      const summary = await service.getCurrentSubscription('user-1', 'sub-1');
+
+      expect(summary).toEqual({
+        subscriptionId: 'sub-1',
+        planId: 'plan-1',
+        tier: 'Standard',
+        status: 'EXPIRED',
+        tokenBalance: 120,
+        expAt: baseBilling.expAt,
+      });
+    });
+
+    it('reports a zero balance when the snapshot has no tokenBalance', async () => {
+      billingRepository.findLatestBySubscriptionId.mockResolvedValue({
+        ...baseBilling,
+        tokenBalance: undefined,
+      });
+
+      const summary = await service.getCurrentSubscription('user-1', 'sub-1');
+
+      expect(summary.tokenBalance).toBe(0);
+    });
+
+    it('throws NotFoundException when there is no snapshot', async () => {
+      billingRepository.findLatestBySubscriptionId.mockResolvedValue(undefined);
+
+      await expect(
+        service.getCurrentSubscription('user-1', 'sub-1'),
+      ).rejects.toThrow(NotFoundException);
+    });
+
+    it('throws ForbiddenException when the snapshot belongs to another user', async () => {
+      billingRepository.findLatestBySubscriptionId.mockResolvedValue(
+        baseBilling,
+      );
+
+      await expect(
+        service.getCurrentSubscription('someone-else', 'sub-1'),
+      ).rejects.toThrow(ForbiddenException);
+    });
+  });
+
   describe('requestRenewal', () => {
     it('creates a RENEWAL request from the active snapshot', async () => {
       billingRepository.findLatestBySubscriptionId.mockResolvedValue(
@@ -174,6 +224,8 @@ describe('BillingService', () => {
         currency: 'USD',
         tokenCredit: 100,
         billingCycle: 'MONTHLY',
+        qrImage: 'https://cdn.example/khqr.jpg',
+        deepLink: 'https://bank.example/pay?key=khqr',
       });
       const requestBilling = {
         ...baseBilling,
@@ -198,7 +250,17 @@ describe('BillingService', () => {
           eventType: 'subscription.renewal_requested',
         }),
       );
-      expect(result).toBe(requestBilling);
+      expect(result.billing).toBe(requestBilling);
+      // 100 carried over from the snapshot + 100 granted by the renewed plan.
+      expect(result.breakdown).toEqual({
+        carryOverTokens: 100,
+        newPlanTokens: 100,
+        projectedTotalTokens: 200,
+      });
+      expect(result.payment).toEqual({
+        qrImage: 'https://cdn.example/khqr.jpg',
+        deepLink: 'https://bank.example/pay?key=khqr',
+      });
     });
 
     it('throws NotFoundException when there is no active snapshot', async () => {
@@ -278,7 +340,12 @@ describe('BillingService', () => {
           eventType: 'subscription.plan_change_requested',
         }),
       );
-      expect(result).toBe(requestBilling);
+      expect(result.billing).toBe(requestBilling);
+      expect(result.breakdown).toEqual({
+        carryOverTokens: 100,
+        newPlanTokens: 200,
+        projectedTotalTokens: 300,
+      });
     });
 
     it('throws BadRequestException when the target plan matches the current plan', async () => {

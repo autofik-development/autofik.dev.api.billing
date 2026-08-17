@@ -67,6 +67,118 @@ describe('MedusaPlanService', () => {
       });
     });
 
+    it('maps the flat camelCase shape Medusa actually returns', async () => {
+      fetchMock.mockResolvedValue(
+        jsonResponse(200, {
+          plans: [
+            {
+              id: '01KY2ARB13HH7C89GHPHD5M5DH',
+              key: 'starter',
+              slug: 'starter',
+              name: 'Starter',
+              tier: 'STARTER',
+              userRole: 'GARAGE',
+              description: 'Regular work',
+              price: 25,
+              currency: 'USD',
+              tokenCredit: 600,
+              billingCycle: 'MONTHLY',
+              qrImage: 'https://cdn.example/khqr.jpg',
+              deepLink: 'https://bank.example/pay?key=khqr',
+              features: [
+                { feature: 'Boosted search ranking', displayOrder: 2 },
+                { feature: 'Everything in Starter', displayOrder: 1 },
+              ],
+            },
+          ],
+        }),
+      );
+
+      const plan = await service.getPlan('starter');
+
+      expect(plan).toEqual({
+        id: '01KY2ARB13HH7C89GHPHD5M5DH',
+        name: 'Starter',
+        description: 'Regular work',
+        tier: 'Starter',
+        userRole: 'GARAGE',
+        price: 25,
+        currency: 'USD',
+        tokenCredit: 600,
+        billingCycle: 'MONTHLY',
+        qrImage: 'https://cdn.example/khqr.jpg',
+        deepLink: 'https://bank.example/pay?key=khqr',
+        features: [
+          { feature: 'Everything in Starter', displayOrder: 1 },
+          { feature: 'Boosted search ranking', displayOrder: 2 },
+        ],
+      });
+    });
+
+    it('unwraps the `data.plans` envelope Medusa returns', async () => {
+      fetchMock.mockResolvedValue(
+        jsonResponse(200, {
+          status: 'success',
+          message: 'Plans retrieved successfully',
+          code: 'PLAN_LIST_SUCCESS',
+          data: {
+            plans: [
+              {
+                id: '01KY2ARB13HH7C89GHPHD5M5DH',
+                key: 'free',
+                slug: 'free',
+                name: 'Free',
+                role: 'Garage',
+                tier: 'Free',
+                description: 'Starter access',
+                price: 3099,
+                currency_code: 'usd',
+                billing_cycle: 'monthly',
+                yearly_tokens: 0,
+                features: { items: ['First', 'Second'] },
+                qr_image: 'https://cdn.example/khqr.jpg',
+                deep_link: 'https://bank.example/pay?key=khqr',
+                metadata: null,
+              },
+            ],
+            count: 1,
+          },
+        }),
+      );
+
+      const plan = await service.getPlan('01KY2ARB13HH7C89GHPHD5M5DH');
+
+      expect(plan).toEqual({
+        id: '01KY2ARB13HH7C89GHPHD5M5DH',
+        name: 'Free',
+        description: 'Starter access',
+        tier: 'Free',
+        userRole: 'GARAGE',
+        price: 3099,
+        currency: 'USD',
+        tokenCredit: 0,
+        billingCycle: 'MONTHLY',
+        qrImage: 'https://cdn.example/khqr.jpg',
+        deepLink: 'https://bank.example/pay?key=khqr',
+        features: [
+          { feature: 'First', displayOrder: 1 },
+          { feature: 'Second', displayOrder: 2 },
+        ],
+      });
+    });
+
+    it('keeps a zero tokenCredit instead of treating it as missing', async () => {
+      fetchMock.mockResolvedValue(
+        jsonResponse(200, {
+          plans: [{ id: 'plan-free', tokenCredit: 0, price: 0 }],
+        }),
+      );
+
+      const plan = await service.getPlan('plan-free');
+
+      expect(plan.tokenCredit).toBe(0);
+    });
+
     it('throws NotFoundException when no plan matches', async () => {
       fetchMock.mockResolvedValue(jsonResponse(200, { plans: [] }));
 

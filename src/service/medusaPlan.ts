@@ -6,19 +6,37 @@ import {
   ServiceUnavailableException,
 } from '@nestjs/common';
 import { medusaConfig } from '../config/medusaConfig';
-import { Plan } from '../entities/plan';
+import { Plan, PlanFeature } from '../entities/plan';
 import { BillingCycle, PlanTier, UserRole } from '../enum';
 
+type MedusaPlanFeature = {
+  feature?: string;
+  displayOrder?: number;
+};
+
+// Medusa returns flat camelCase fields. The snake_case and `metadata.*` forms
+// below are legacy fallbacks kept so older plan records keep resolving.
 type MedusaPlan = {
   id: string;
   key?: string;
   slug?: string;
+  name?: string;
+  description?: string;
   price?: number;
+  currency?: string;
   currency_code?: string;
-  billing_cycle?: 'monthly' | 'yearly';
+  billingCycle?: string;
+  billing_cycle?: string;
   tier?: string;
+  userRole?: string;
   role?: string;
+  tokenCredit?: number;
   yearly_tokens?: number;
+  qrImage?: string;
+  qr_image?: string | null;
+  deepLink?: string;
+  deep_link?: string | null;
+  features?: MedusaPlanFeature[] | { items?: string[] };
   metadata?: Record<string, unknown> | null;
 };
 
@@ -54,10 +72,14 @@ export class MedusaPlanService {
   }
 
   private async getMedusaPlans(): Promise<MedusaPlan[]> {
-    const response = await this.fetchJson<{ plans?: MedusaPlan[] }>(
-      '/store/plans',
-    );
-    return response.plans ?? [];
+    // Medusa wraps the payload as `{ status, message, code, data: { plans } }`.
+    // The unwrapped `{ plans }` form is kept as a fallback for older responses.
+    const response = await this.fetchJson<{
+      plans?: MedusaPlan[];
+      data?: { plans?: MedusaPlan[] };
+    }>('/store/plans');
+
+    return response.data?.plans ?? response.plans ?? [];
   }
 
   private async fetchJson<T>(path: string): Promise<T> {
@@ -130,20 +152,60 @@ export class MedusaPlanService {
 
     return {
       id: plan.id,
+      name: plan.name,
+      description: plan.description,
       tier: this.toTier(plan.tier ?? metadata.tier, plan.key),
       userRole: this.toUserRole(
-        plan.role ?? metadata.user_role ?? metadata.userRole,
+        plan.userRole ?? plan.role ?? metadata.user_role ?? metadata.userRole,
       ),
       price: Number(plan.price ?? 0),
-      currency: plan.currency_code?.toUpperCase(),
+      currency: (plan.currency ?? plan.currency_code)?.toUpperCase(),
       tokenCredit: this.toOptionalNumber(
-        metadata.token_credit ?? metadata.tokenCredit ?? plan.yearly_tokens,
+        plan.tokenCredit ??
+          metadata.token_credit ??
+          metadata.tokenCredit ??
+          plan.yearly_tokens,
       ),
       billingCycle: this.toBillingCycle(
-        metadata.billing_cycle ?? metadata.billingCycle,
+        plan.billingCycle ?? metadata.billing_cycle ?? metadata.billingCycle,
         plan.billing_cycle,
       ),
+      qrImage: plan.qrImage ?? plan.qr_image ?? undefined,
+      deepLink: plan.deepLink ?? plan.deep_link ?? undefined,
+      features: this.toFeatures(plan.features),
     };
+  }
+
+  private toFeatures(
+    features?: MedusaPlanFeature[] | { items?: string[] },
+  ): PlanFeature[] | undefined {
+    // Medusa returns `{ items: string[] }`; the object array is a legacy shape.
+    if (!Array.isArray(features)) {
+      const items = features?.items;
+
+      if (!Array.isArray(items)) {
+        return undefined;
+      }
+
+      const mappedItems = items
+        .filter((item): item is string => typeof item === 'string')
+        .map((item, index) => ({ feature: item, displayOrder: index + 1 }));
+
+      return mappedItems.length > 0 ? mappedItems : undefined;
+    }
+
+    const mapped = features
+      .filter(
+        (entry): entry is MedusaPlanFeature & { feature: string } =>
+          typeof entry?.feature === 'string',
+      )
+      .map((entry, index) => ({
+        feature: entry.feature,
+        displayOrder: this.toOptionalNumber(entry.displayOrder) ?? index + 1,
+      }))
+      .sort((left, right) => left.displayOrder - right.displayOrder);
+
+    return mapped.length > 0 ? mapped : undefined;
   }
 
   private toOptionalNumber(value: unknown): number | undefined {

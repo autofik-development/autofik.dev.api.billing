@@ -8,7 +8,13 @@ import {
   OnModuleInit,
 } from '@nestjs/common';
 import { randomUUID } from 'crypto';
-import { Billing, CreateBillingInput } from '../entities/billing';
+import {
+  Billing,
+  BillingRequestResult,
+  CreateBillingInput,
+  SubscriptionSummary,
+} from '../entities/billing';
+import { Plan } from '../entities/plan';
 import { PaymentTransaction } from '../entities/payment';
 import {
   SubscriptionApprovedEvent,
@@ -166,10 +172,30 @@ export class BillingService implements OnModuleInit, OnModuleDestroy {
     this.rabbitMQService.publish('billing.subscription_expired', event);
   }
 
+  /**
+   * Current plan snapshot for a subscription — powers the renew-plan screen
+   * (remaining tokens, expiry, whether the plan already lapsed).
+   */
+  async getCurrentSubscription(
+    userId: string,
+    subscriptionId: string,
+  ): Promise<SubscriptionSummary> {
+    const snapshot = await this.getActiveSnapshot(userId, subscriptionId);
+
+    return {
+      subscriptionId,
+      planId: snapshot.planId,
+      tier: snapshot.tier,
+      status: snapshot.status,
+      tokenBalance: snapshot.tokenBalance ?? 0,
+      expAt: snapshot.expAt,
+    };
+  }
+
   async requestRenewal(
     userId: string,
     subscriptionId: string,
-  ): Promise<Billing> {
+  ): Promise<BillingRequestResult> {
     const snapshot = await this.getActiveSnapshot(userId, subscriptionId);
     await this.assertNoPendingRequest(subscriptionId);
 
@@ -200,7 +226,7 @@ export class BillingService implements OnModuleInit, OnModuleDestroy {
     });
 
     this.publishRequestCreated(billing);
-    return billing;
+    return this.toRequestResult(billing, snapshot, plan);
   }
 
   async requestPlanChange(
@@ -208,7 +234,7 @@ export class BillingService implements OnModuleInit, OnModuleDestroy {
     userRole: UserRole | undefined,
     subscriptionId: string,
     planId: string,
-  ): Promise<Billing> {
+  ): Promise<BillingRequestResult> {
     const snapshot = await this.getActiveSnapshot(userId, subscriptionId);
     await this.assertNoPendingRequest(subscriptionId);
 
@@ -244,7 +270,33 @@ export class BillingService implements OnModuleInit, OnModuleDestroy {
     });
 
     this.publishRequestCreated(billing);
-    return billing;
+    return this.toRequestResult(billing, snapshot, plan);
+  }
+
+  /**
+   * Bundles the confirmation-screen token math and the plan's KHQR details
+   * onto the created request, so the app renders confirm + pay from one call.
+   */
+  private toRequestResult(
+    billing: Billing,
+    snapshot: Billing,
+    plan: Plan,
+  ): BillingRequestResult {
+    const carryOverTokens = snapshot.tokenBalance ?? 0;
+    const newPlanTokens = plan.tokenCredit ?? 0;
+
+    return {
+      billing,
+      breakdown: {
+        carryOverTokens,
+        newPlanTokens,
+        projectedTotalTokens: carryOverTokens + newPlanTokens,
+      },
+      payment: {
+        qrImage: plan.qrImage,
+        deepLink: plan.deepLink,
+      },
+    };
   }
 
   async approveRequest(billingId: string, adminId: string): Promise<Billing> {

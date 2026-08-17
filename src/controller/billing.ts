@@ -10,7 +10,9 @@ import {
 } from '@nestjs/common';
 import {
   ApiBody,
+  ApiCreatedResponse,
   ApiHeader,
+  ApiOkResponse,
   ApiOperation,
   ApiParam,
   ApiQuery,
@@ -34,6 +36,80 @@ const USER_ROLE_HEADER = {
   required: false,
   description: "Caller's role (e.g. GARAGE | MECHANIC | CUSTOM)",
 };
+
+/** Wraps a data schema in the `successResponse` envelope. */
+const envelope = (data: Record<string, unknown>) => ({
+  type: 'object',
+  properties: {
+    status: { type: 'string', example: 'success' },
+    message: { type: 'string' },
+    code: { type: 'string' },
+    data,
+  },
+});
+
+const SUBSCRIPTION_SUMMARY_SCHEMA = envelope({
+  type: 'object',
+  properties: {
+    subscriptionId: { type: 'string' },
+    planId: { type: 'string' },
+    tier: { type: 'string', example: 'Starter' },
+    status: {
+      type: 'string',
+      enum: ['PENDING', 'PAID', 'FAILED', 'CANCELLED', 'REFUNDED', 'EXPIRED'],
+    },
+    tokenBalance: { type: 'number', example: 120 },
+    expAt: { type: 'string', format: 'date-time' },
+  },
+});
+
+const BILLING_REQUEST_RESULT_SCHEMA = envelope({
+  type: 'object',
+  properties: {
+    billing: {
+      type: 'object',
+      properties: {
+        id: { type: 'string' },
+        subscriptionId: { type: 'string' },
+        planId: { type: 'string' },
+        tier: { type: 'string', example: 'Starter' },
+        status: { type: 'string', example: 'PENDING' },
+        amount: { type: 'number', example: 25 },
+        currency: { type: 'string', example: 'USD' },
+        expAt: { type: 'string', format: 'date-time' },
+      },
+    },
+    breakdown: {
+      type: 'object',
+      description: 'Token math for the confirmation screen',
+      properties: {
+        carryOverTokens: {
+          type: 'number',
+          example: 120,
+          description: 'Unused tokens carried over from the current plan',
+        },
+        newPlanTokens: {
+          type: 'number',
+          example: 600,
+          description: 'Tokens granted by the target plan',
+        },
+        projectedTotalTokens: {
+          type: 'number',
+          example: 720,
+          description: 'Balance once the request is approved',
+        },
+      },
+    },
+    payment: {
+      type: 'object',
+      description: 'Static KHQR details configured on the target plan',
+      properties: {
+        qrImage: { type: 'string', format: 'uri' },
+        deepLink: { type: 'string', format: 'uri' },
+      },
+    },
+  },
+});
 
 @ApiTags('billings')
 @Controller('billings')
@@ -118,23 +194,54 @@ export class BillingController {
     );
   }
 
+  @Get('subscriptions/:subscriptionId/current')
+  @ApiOperation({
+    summary: 'Get the current plan snapshot for a subscription',
+  })
+  @ApiParam({ name: 'subscriptionId' })
+  @ApiHeader(USER_ID_HEADER)
+  @ApiOkResponse({
+    description: 'Current plan snapshot',
+    schema: SUBSCRIPTION_SUMMARY_SCHEMA,
+  })
+  async currentSubscription(
+    @Param('subscriptionId') subscriptionId: string,
+    @Headers('x-user-id') userId?: string,
+  ) {
+    const summary = await this.billingService.getCurrentSubscription(
+      userId ?? DEFAULT_TEMP_USER_ID,
+      subscriptionId,
+    );
+
+    return successResponse(
+      summary,
+      'Current subscription retrieved successfully',
+      'BILLING_CURRENT_SUBSCRIPTION_SUCCESS',
+    );
+  }
+
   @Post('subscriptions/:subscriptionId/renew')
   @ApiOperation({
     summary: 'Request a renewal for an active subscription',
   })
   @ApiParam({ name: 'subscriptionId' })
   @ApiHeader(USER_ID_HEADER)
+  @ApiCreatedResponse({
+    description:
+      'Pending renewal request, with token breakdown and KHQR details',
+    schema: BILLING_REQUEST_RESULT_SCHEMA,
+  })
   async renew(
     @Param('subscriptionId') subscriptionId: string,
     @Headers('x-user-id') userId?: string,
   ) {
-    const billing = await this.billingService.requestRenewal(
+    const result = await this.billingService.requestRenewal(
       userId ?? DEFAULT_TEMP_USER_ID,
       subscriptionId,
     );
 
     return successResponse(
-      billing,
+      result,
       'Renewal requested successfully',
       'BILLING_RENEWAL_REQUEST_SUCCESS',
     );
@@ -154,13 +261,18 @@ export class BillingController {
       properties: { planId: { type: 'string' } },
     },
   })
+  @ApiCreatedResponse({
+    description:
+      'Pending plan-change request, with token breakdown and KHQR details',
+    schema: BILLING_REQUEST_RESULT_SCHEMA,
+  })
   async changePlan(
     @Param('subscriptionId') subscriptionId: string,
     @Body('planId') planId: string,
     @Headers('x-user-id') userId?: string,
     @Headers('x-user-role') userRole?: string,
   ) {
-    const billing = await this.billingService.requestPlanChange(
+    const result = await this.billingService.requestPlanChange(
       userId ?? DEFAULT_TEMP_USER_ID,
       toUserRole(userRole),
       subscriptionId,
@@ -168,7 +280,7 @@ export class BillingController {
     );
 
     return successResponse(
-      billing,
+      result,
       'Plan change requested successfully',
       'BILLING_PLAN_CHANGE_REQUEST_SUCCESS',
     );
