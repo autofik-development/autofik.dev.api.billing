@@ -118,6 +118,36 @@ export interface CreateBillingInput {
   dueAt?: string;
   billingPeriod?: string;
   sourceEventId?: string;
+  billingState?: BillingRequestType;
+}
+
+/** Token math shown on the renewal/plan-change confirmation screen. */
+export interface BillingBreakdown {
+  carryOverTokens: number;
+  newPlanTokens: number;
+  projectedTotalTokens: number;
+}
+
+/** Static KHQR details carried on the target plan, for the pay-detail screen. */
+export interface BillingRequestPayment {
+  qrImage?: string;
+  deepLink?: string;
+}
+
+export interface BillingRequestResult {
+  billing: Billing;
+  breakdown: BillingBreakdown;
+  payment: BillingRequestPayment;
+}
+
+/** Current plan snapshot for a subscription, for the renew-plan screen. */
+export interface SubscriptionSummary {
+  subscriptionId: string;
+  planId?: string;
+  tier?: string;
+  status: BillingStatus;
+  tokenBalance: number;
+  expAt?: string;
 }
 
 export interface CreateBillingRequestInput {

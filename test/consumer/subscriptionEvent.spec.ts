@@ -1,0 +1,71 @@
+import { SubscriptionApprovedEvent } from '../../src/entities/subscriptionEvent';
+import { BillingService } from '../../src/service/billing';
+import { RabbitMQService } from '../../src/utils/rabbitmqUtils';
+import { SubscriptionEventConsumer } from '../../src/consumer/subscriptionEvent';
+
+describe('SubscriptionEventConsumer', () => {
+  let consumer: SubscriptionEventConsumer;
+  let rabbitMQService: jest.Mocked<RabbitMQService>;
+  let billingService: jest.Mocked<BillingService>;
+  let handler: (payload: unknown) => Promise<void>;
+
+  const baseEvent: SubscriptionApprovedEvent = {
+    eventType: 'subscription.approved',
+    eventId: 'evt-1',
+    subscriptionId: 'sub-1',
+    userId: 'user-1',
+    planId: 'plan-1',
+    tier: 'Standard',
+    amount: 20,
+    currency: 'USD',
+    transactionId: 'txn-1',
+    startAt: '2026-08-01T00:00:00.000Z',
+    expAt: '2026-09-01T00:00:00.000Z',
+    approvedBy: 'admin-1',
+    approvedAt: '2026-08-01T00:00:00.000Z',
+  };
+
+  beforeEach(async () => {
+    rabbitMQService = {
+      subscribe: jest.fn(),
+      publish: jest.fn(),
+    } as unknown as jest.Mocked<RabbitMQService>;
+
+    billingService = {
+      recordFromApproval: jest.fn(),
+    } as unknown as jest.Mocked<BillingService>;
+
+    consumer = new SubscriptionEventConsumer(rabbitMQService, billingService);
+    await consumer.onModuleInit();
+
+    handler = rabbitMQService.subscribe.mock.calls[0][2] as (
+      payload: unknown,
+    ) => Promise<void>;
+  });
+
+  afterEach(() => {
+    jest.clearAllMocks();
+  });
+
+  it('binds to the billing.subscription-events queue with the subscription.* pattern', () => {
+    expect(rabbitMQService.subscribe).toHaveBeenCalledWith(
+      'billing.subscription-events',
+      'subscription.*',
+      expect.any(Function),
+    );
+  });
+
+  it('dispatches subscription.approved to recordFromApproval', async () => {
+    await handler(baseEvent);
+
+    expect(billingService.recordFromApproval).toHaveBeenCalledWith(baseEvent);
+  });
+
+  it('ignores unhandled event types without throwing', async () => {
+    await expect(
+      handler({ ...baseEvent, eventType: 'subscription.rejected' }),
+    ).resolves.toBeUndefined();
+
+    expect(billingService.recordFromApproval).not.toHaveBeenCalled();
+  });
+});

@@ -8,7 +8,13 @@ import {
   OnModuleInit,
 } from '@nestjs/common';
 import { randomUUID } from 'crypto';
-import { Billing, CreateBillingInput } from '../entities/billing';
+import {
+  Billing,
+  BillingRequestResult,
+  CreateBillingInput,
+  SubscriptionSummary,
+} from '../entities/billing';
+import { Plan } from '../entities/plan';
 import { PaymentTransaction } from '../entities/payment';
 import {
   SubscriptionApprovedEvent,
@@ -89,6 +95,7 @@ export class BillingService implements OnModuleInit, OnModuleDestroy {
         sourceEventId: event.eventId,
         tokenCredit: event.tokensGranted,
         tokenBalance: event.tokensGranted,
+        billingState: 'CREATE',
       },
       'PAID',
     );
@@ -108,7 +115,8 @@ export class BillingService implements OnModuleInit, OnModuleDestroy {
   }
 
   private async checkExpirations(): Promise<void> {
-    const subscriptionIds = await this.billingRepository.findActiveSubscriptionIds();
+    const subscriptionIds =
+      await this.billingRepository.findActiveSubscriptionIds();
     const now = new Date();
 
     for (const subscriptionId of subscriptionIds) {
@@ -122,13 +130,20 @@ export class BillingService implements OnModuleInit, OnModuleDestroy {
     }
   }
 
-  private async expireIfPastDue(subscriptionId: string, now: Date): Promise<void> {
+  private async expireIfPastDue(
+    subscriptionId: string,
+    now: Date,
+  ): Promise<void> {
     const latest = await this.billingRepository.findLatestBySubscriptionId(
       subscriptionId,
       'PAID',
     );
 
-    if (!latest || !latest.expAt || new Date(latest.expAt).getTime() >= now.getTime()) {
+    if (
+      !latest ||
+      !latest.expAt ||
+      new Date(latest.expAt).getTime() >= now.getTime()
+    ) {
       return;
     }
 
@@ -157,11 +172,40 @@ export class BillingService implements OnModuleInit, OnModuleDestroy {
     this.rabbitMQService.publish('billing.subscription_expired', event);
   }
 
-  async requestRenewal(userId: string, subscriptionId: string): Promise<Billing> {
+  /**
+   * Current plan snapshot for a subscription — powers the renew-plan screen
+   * (remaining tokens, expiry, whether the plan already lapsed).
+   */
+  async getCurrentSubscription(
+    userId: string,
+    subscriptionId: string,
+  ): Promise<SubscriptionSummary> {
+    const snapshot = await this.getActiveSnapshot(userId, subscriptionId);
+
+    return {
+      subscriptionId,
+      planId: snapshot.planId,
+      tier: snapshot.tier,
+      status: snapshot.status,
+      tokenBalance: snapshot.tokenBalance ?? 0,
+      expAt: snapshot.expAt,
+    };
+  }
+
+  async requestRenewal(
+    userId: string,
+    subscriptionId: string,
+  ): Promise<BillingRequestResult> {
     const snapshot = await this.getActiveSnapshot(userId, subscriptionId);
     await this.assertNoPendingRequest(subscriptionId);
 
-    const plan = await this.medusaPlanService.getPlan(snapshot.planId!);
+    if (!snapshot.planId) {
+      throw new BadRequestException(
+        'Subscription snapshot is missing a plan id',
+      );
+    }
+
+    const plan = await this.medusaPlanService.getPlan(snapshot.planId);
 
     const baseDate =
       snapshot.expAt && new Date(snapshot.expAt).getTime() > Date.now()
@@ -182,7 +226,7 @@ export class BillingService implements OnModuleInit, OnModuleDestroy {
     });
 
     this.publishRequestCreated(billing);
-    return billing;
+    return this.toRequestResult(billing, snapshot, plan);
   }
 
   async requestPlanChange(
@@ -190,7 +234,7 @@ export class BillingService implements OnModuleInit, OnModuleDestroy {
     userRole: UserRole | undefined,
     subscriptionId: string,
     planId: string,
-  ): Promise<Billing> {
+  ): Promise<BillingRequestResult> {
     const snapshot = await this.getActiveSnapshot(userId, subscriptionId);
     await this.assertNoPendingRequest(subscriptionId);
 
@@ -226,7 +270,33 @@ export class BillingService implements OnModuleInit, OnModuleDestroy {
     });
 
     this.publishRequestCreated(billing);
-    return billing;
+    return this.toRequestResult(billing, snapshot, plan);
+  }
+
+  /**
+   * Bundles the confirmation-screen token math and the plan's KHQR details
+   * onto the created request, so the app renders confirm + pay from one call.
+   */
+  private toRequestResult(
+    billing: Billing,
+    snapshot: Billing,
+    plan: Plan,
+  ): BillingRequestResult {
+    const carryOverTokens = snapshot.tokenBalance ?? 0;
+    const newPlanTokens = plan.tokenCredit ?? 0;
+
+    return {
+      billing,
+      breakdown: {
+        carryOverTokens,
+        newPlanTokens,
+        projectedTotalTokens: carryOverTokens + newPlanTokens,
+      },
+      payment: {
+        qrImage: plan.qrImage,
+        deepLink: plan.deepLink,
+      },
+    };
   }
 
   async approveRequest(billingId: string, adminId: string): Promise<Billing> {
@@ -246,7 +316,8 @@ export class BillingService implements OnModuleInit, OnModuleDestroy {
           ACTIVE_SNAPSHOT_STATUSES,
         )
       : undefined;
-    const newTokenBalance = (previous?.tokenBalance ?? 0) + (pending.tokenCredit ?? 0);
+    const newTokenBalance =
+      (previous?.tokenBalance ?? 0) + (pending.tokenCredit ?? 0);
 
     const updated = await this.billingRepository.updateStatus(
       billingId,
@@ -262,10 +333,7 @@ export class BillingService implements OnModuleInit, OnModuleDestroy {
     return updated;
   }
 
-  async rejectRequest(
-    billingId: string,
-    reason: string,
-  ): Promise<Billing> {
+  async rejectRequest(billingId: string, reason: string): Promise<Billing> {
     await this.getPendingRequest(billingId);
 
     const payment = await this.paymentService.findLatestForBilling(billingId);
@@ -333,7 +401,12 @@ export class BillingService implements OnModuleInit, OnModuleDestroy {
   }
 
   private publishRequestCreated(billing: Billing): void {
-    if (!billing.subscriptionId || !billing.planId || !billing.tier || !billing.expAt) {
+    if (
+      !billing.subscriptionId ||
+      !billing.planId ||
+      !billing.tier ||
+      !billing.expAt
+    ) {
       this.logger.warn(
         `Skipping outbound publish for billing ${billing.id}: incomplete snapshot`,
       );
@@ -355,7 +428,8 @@ export class BillingService implements OnModuleInit, OnModuleDestroy {
       billingId: billing.id,
       subscriptionId: billing.subscriptionId,
       userId: billing.userId,
-      requestType: billing.billingState!,
+      requestType:
+        billing.billingState === 'RENEWAL' ? 'RENEWAL' : 'PLAN_CHANGE',
       planId: billing.planId,
       tier: billing.tier,
       amount: billing.amount,
@@ -373,7 +447,12 @@ export class BillingService implements OnModuleInit, OnModuleDestroy {
     adminId: string,
     approvedAt: Date,
   ): void {
-    if (!billing.subscriptionId || !billing.planId || !billing.tier || !billing.expAt) {
+    if (
+      !billing.subscriptionId ||
+      !billing.planId ||
+      !billing.tier ||
+      !billing.expAt
+    ) {
       this.logger.warn(
         `Skipping outbound publish for billing ${billing.id}: incomplete snapshot`,
       );

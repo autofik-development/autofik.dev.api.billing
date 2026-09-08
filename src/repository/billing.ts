@@ -70,6 +70,7 @@ export class BillingRepository {
       sourceEventId: input.sourceEventId,
       tokenCredit: input.tokenCredit,
       tokenBalance: input.tokenBalance,
+      billingState: input.billingState,
     });
 
     try {
@@ -151,7 +152,9 @@ export class BillingRepository {
       return undefined;
     }
 
-    const updated = this.billingRepository.merge(billing, { status: 'EXPIRED' });
+    const updated = this.billingRepository.merge(billing, {
+      status: 'EXPIRED',
+    });
     const saved = await this.billingRepository.save(updated);
     return this.toBilling(saved);
   }

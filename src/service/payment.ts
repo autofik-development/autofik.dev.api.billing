@@ -50,8 +50,8 @@ export class PaymentService {
       ? await this.s3Service.uploadPaymentReceipt(receipt)
       : undefined;
 
-    const receiptUrl = input.receiptUrl ?? uploadedReceipt?.receiptUrl;
-    const receiptKey = input.receiptKey ?? uploadedReceipt?.receiptKey;
+    const receiptUrl = uploadedReceipt?.receiptUrl ?? input.receiptUrl;
+    const receiptKey = uploadedReceipt?.receiptKey ?? input.receiptKey;
 
     if (!receiptUrl && !receiptKey && !input.transactionHash) {
       throw new BadRequestException(
@@ -59,12 +59,15 @@ export class PaymentService {
       );
     }
 
+    const transactionHash =
+      receiptUrl || receiptKey ? undefined : input.transactionHash;
+
     const payment = await this.paymentRepository.createPayment({
       billingId: billing.id,
       userId: billing.userId,
       amount: billing.amount,
       currency: billing.currency,
-      transactionHash: input.transactionHash,
+      transactionHash,
       receiptUrl,
       receiptKey,
       status: 'SUCCESS',
