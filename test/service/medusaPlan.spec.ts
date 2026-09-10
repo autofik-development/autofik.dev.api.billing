@@ -259,6 +259,48 @@ describe('MedusaPlanService', () => {
       );
     });
 
+    it('throws ServiceUnavailableException when fetch rejects with a non-Error value', async () => {
+      fetchMock.mockRejectedValue('ECONNREFUSED');
+
+      await expect(service.getPlan('plan-1')).rejects.toThrow(
+        ServiceUnavailableException,
+      );
+    });
+
+    it('falls back to the `error` field when the response body has no `message`', async () => {
+      fetchMock.mockResolvedValue(
+        jsonResponse(400, { error: 'planId is malformed' }),
+      );
+
+      await expect(service.getPlan('plan-1')).rejects.toThrow(
+        new BadRequestException('planId is malformed'),
+      );
+    });
+
+    it('uses a default message when a 500 response body is empty', async () => {
+      fetchMock.mockResolvedValue({
+        status: 500,
+        ok: false,
+        text: () => Promise.resolve(''),
+      } as unknown as Response);
+
+      await expect(service.getPlan('plan-1')).rejects.toThrow(
+        new ServiceUnavailableException('Medusa plan service returned 500'),
+      );
+    });
+
+    it('falls back to the raw body text as the message when the response is not valid JSON', async () => {
+      fetchMock.mockResolvedValue({
+        status: 400,
+        ok: false,
+        text: () => Promise.resolve('upstream is on fire'),
+      } as unknown as Response);
+
+      await expect(service.getPlan('plan-1')).rejects.toThrow(
+        new BadRequestException('upstream is on fire'),
+      );
+    });
+
     it('defaults an unrecognized billing cycle to YEARLY', async () => {
       fetchMock.mockResolvedValue(
         jsonResponse(200, {

@@ -6,7 +6,7 @@ import {
   HttpStatus,
   Logger,
 } from '@nestjs/common';
-import type { Response } from 'express';
+import type { Request, Response } from 'express';
 
 @Catch()
 export class GlobalExceptionFilter implements ExceptionFilter {
@@ -15,23 +15,34 @@ export class GlobalExceptionFilter implements ExceptionFilter {
   catch(exception: unknown, host: ArgumentsHost): void {
     const ctx = host.switchToHttp();
     const response = ctx.getResponse<Response>();
+    const request = ctx.getRequest<Request>();
 
     const isHttpException = exception instanceof HttpException;
     const httpStatus = isHttpException
       ? exception.getStatus()
       : HttpStatus.INTERNAL_SERVER_ERROR;
 
-    if (!isHttpException) {
+    const message = isHttpException
+      ? extractMessage(exception)
+      : 'Internal server error';
+
+    const exceptionName =
+      exception instanceof Error ? exception.constructor.name : 'UnknownError';
+
+    const logLine = `[${exceptionName}] ${request.method} ${request.url} -> ${httpStatus} ${message}`;
+
+    if (isHttpException) {
+      // Expected errors (validation, not-found, forbidden, ...): traceable but not alert-worthy.
+      this.logger.warn(logLine);
+    } else {
       this.logger.error(
-        exception instanceof Error ? exception.stack : exception,
+        `${logLine}${exception instanceof Error && exception.stack ? `\n${exception.stack}` : ''}`,
       );
     }
 
     response.status(httpStatus).json({
       status: 'error',
-      message: isHttpException
-        ? extractMessage(exception)
-        : 'Internal server error',
+      message,
       code: HttpStatus[httpStatus] ?? 'ERROR',
       data: null,
     });

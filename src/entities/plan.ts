@@ -15,9 +15,7 @@ export interface Plan {
   currency?: string;
   tokenCredit?: number;
   billingCycle: BillingCycle;
-  /** Static KHQR image configured on the plan in Medusa. */
   qrImage?: string;
-  /** Bank app deep link paired with `qrImage`. */
   deepLink?: string;
   features?: PlanFeature[];
 }

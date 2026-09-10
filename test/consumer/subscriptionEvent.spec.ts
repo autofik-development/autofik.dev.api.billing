@@ -68,4 +68,14 @@ describe('SubscriptionEventConsumer', () => {
 
     expect(billingService.recordFromApproval).not.toHaveBeenCalled();
   });
+
+  it('propagates errors from recordFromApproval instead of swallowing them', async () => {
+    billingService.recordFromApproval.mockRejectedValue(
+      new Error('billingRepository.createIfNotExists failed'),
+    );
+
+    await expect(handler(baseEvent)).rejects.toThrow(
+      'billingRepository.createIfNotExists failed',
+    );
+  });
 });
