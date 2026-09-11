@@ -1,6 +1,7 @@
 import {
   BadRequestException,
   ForbiddenException,
+  Logger,
   NotFoundException,
 } from '@nestjs/common';
 import { Billing } from '../../src/entities/billing';
@@ -295,6 +296,39 @@ describe('BillingService', () => {
         BadRequestException,
       );
     });
+
+    it('throws BadRequestException when the snapshot is missing a planId', async () => {
+      billingRepository.findLatestBySubscriptionId.mockResolvedValue({
+        ...baseBilling,
+        planId: undefined,
+      });
+      billingRepository.findPendingRequestBySubscriptionId.mockResolvedValue(
+        undefined,
+      );
+
+      await expect(service.requestRenewal('user-1', 'sub-1')).rejects.toThrow(
+        new BadRequestException('Subscription snapshot is missing a plan id'),
+      );
+      expect(medusaPlanService.getPlan).not.toHaveBeenCalled();
+    });
+
+    it('propagates NotFoundException from MedusaPlanService when the snapshot plan no longer exists', async () => {
+      billingRepository.findLatestBySubscriptionId.mockResolvedValue(
+        baseBilling,
+      );
+      billingRepository.findPendingRequestBySubscriptionId.mockResolvedValue(
+        undefined,
+      );
+      medusaPlanService.getPlan.mockRejectedValue(
+        new NotFoundException('Plan with id plan-1 not found'),
+      );
+
+      await expect(service.requestRenewal('user-1', 'sub-1')).rejects.toThrow(
+        NotFoundException,
+      );
+      expect(billingRepository.createRequest).not.toHaveBeenCalled();
+      expect(rabbitMQService.publish).not.toHaveBeenCalled();
+    });
   });
 
   describe('requestPlanChange', () => {
@@ -373,6 +407,24 @@ describe('BillingService', () => {
       await expect(
         service.requestPlanChange('user-1', undefined, 'sub-1', 'plan-2'),
       ).rejects.toThrow(BadRequestException);
+    });
+
+    it('propagates ForbiddenException from MedusaPlanService when the plan is role-restricted', async () => {
+      billingRepository.findLatestBySubscriptionId.mockResolvedValue(
+        baseBilling,
+      );
+      billingRepository.findPendingRequestBySubscriptionId.mockResolvedValue(
+        undefined,
+      );
+      medusaPlanService.getPlan.mockRejectedValue(
+        new ForbiddenException('Plan is not available for this user role'),
+      );
+
+      await expect(
+        service.requestPlanChange('user-1', 'MECHANIC', 'sub-1', 'plan-2'),
+      ).rejects.toThrow(ForbiddenException);
+      expect(billingRepository.createRequest).not.toHaveBeenCalled();
+      expect(rabbitMQService.publish).not.toHaveBeenCalled();
     });
   });
 
@@ -455,6 +507,30 @@ describe('BillingService', () => {
         service.approveRequest('missing', 'admin-1'),
       ).rejects.toThrow(NotFoundException);
     });
+
+    it('throws NotFoundException when the billing row disappears between the pending check and the status update', async () => {
+      billingRepository.findById.mockResolvedValue(pendingRenewal);
+      paymentService.findLatestForBilling.mockResolvedValue(payment);
+      billingRepository.findLatestBySubscriptionId.mockResolvedValue(
+        baseBilling,
+      );
+      billingRepository.updateStatus.mockResolvedValue(undefined);
+
+      await expect(
+        service.approveRequest('billing-req-1', 'admin-1'),
+      ).rejects.toThrow(
+        new NotFoundException(
+          'Billing billing-req-1 was removed while the approval was being saved',
+        ),
+      );
+      // Payment was already marked SUCCESS before the missing-row check fires.
+      expect(paymentService.updatePaymentStatus).toHaveBeenCalledWith(
+        'payment-1',
+        'SUCCESS',
+        expect.any(Date),
+      );
+      expect(rabbitMQService.publish).not.toHaveBeenCalled();
+    });
   });
 
   describe('rejectRequest', () => {
@@ -520,6 +596,32 @@ describe('BillingService', () => {
       await expect(
         service.rejectRequest('missing', 'INVALID_RECEIPT'),
       ).rejects.toThrow(NotFoundException);
+    });
+
+    it('throws BadRequestException when the billing row is not a pending request', async () => {
+      billingRepository.findById.mockResolvedValue({
+        ...baseBilling,
+        status: 'PAID',
+      });
+
+      await expect(
+        service.rejectRequest('billing-1', 'INVALID_RECEIPT'),
+      ).rejects.toThrow(BadRequestException);
+      expect(paymentService.findLatestForBilling).not.toHaveBeenCalled();
+    });
+
+    it('throws NotFoundException when the billing row disappears between the pending check and the reject write', async () => {
+      billingRepository.findById.mockResolvedValue(pendingRenewal);
+      paymentService.findLatestForBilling.mockResolvedValue(undefined);
+      billingRepository.reject.mockResolvedValue(undefined);
+
+      await expect(
+        service.rejectRequest('billing-req-1', 'INVALID_RECEIPT'),
+      ).rejects.toThrow(
+        new NotFoundException(
+          'Billing billing-req-1 was removed while the rejection was being saved',
+        ),
+      );
     });
   });
 
@@ -627,6 +729,159 @@ describe('BillingService', () => {
 
       expect(billingRepository.markExpired).not.toHaveBeenCalled();
       expect(rabbitMQService.publish).not.toHaveBeenCalled();
+    });
+
+    it('does nothing when the lapsed billing row was already expired/removed by another process', async () => {
+      const lapsed: Billing = {
+        ...baseBilling,
+        id: 'billing-lapsed',
+        expAt: new Date(Date.now() - 1000).toISOString(),
+      };
+      billingRepository.findActiveSubscriptionIds.mockResolvedValue(['sub-1']);
+      billingRepository.findLatestBySubscriptionId.mockResolvedValue(lapsed);
+      billingRepository.markExpired.mockResolvedValue(undefined);
+
+      await (
+        service as unknown as { checkExpirations(): Promise<void> }
+      ).checkExpirations();
+
+      expect(redisService.del).not.toHaveBeenCalled();
+      expect(rabbitMQService.publish).not.toHaveBeenCalled();
+    });
+
+    it('does not publish subscription.expired when the expired row has no subscriptionId', async () => {
+      const lapsed: Billing = {
+        ...baseBilling,
+        id: 'billing-lapsed',
+        subscriptionId: undefined,
+        expAt: new Date(Date.now() - 1000).toISOString(),
+      };
+      billingRepository.findActiveSubscriptionIds.mockResolvedValue(['sub-1']);
+      billingRepository.findLatestBySubscriptionId.mockResolvedValue(lapsed);
+      billingRepository.markExpired.mockResolvedValue({
+        ...lapsed,
+        status: 'EXPIRED',
+      });
+
+      await (
+        service as unknown as { checkExpirations(): Promise<void> }
+      ).checkExpirations();
+
+      expect(redisService.del).toHaveBeenCalledWith('billing:billing-lapsed');
+      expect(rabbitMQService.publish).not.toHaveBeenCalled();
+    });
+
+    it('logs the failing subscriptionId and keeps checking the rest when one lookup throws', async () => {
+      const errorSpy = jest
+        .spyOn(Logger.prototype, 'error')
+        .mockImplementation();
+      billingRepository.findActiveSubscriptionIds.mockResolvedValue([
+        'sub-broken',
+        'sub-1',
+      ]);
+      billingRepository.findLatestBySubscriptionId.mockImplementation(
+        (subscriptionId) => {
+          if (subscriptionId === 'sub-broken') {
+            return Promise.reject(new Error('connection reset'));
+          }
+          return Promise.resolve(baseBilling); // not lapsed
+        },
+      );
+
+      await (
+        service as unknown as { checkExpirations(): Promise<void> }
+      ).checkExpirations();
+
+      expect(errorSpy).toHaveBeenCalledWith(
+        expect.stringContaining(
+          'Failed to check expiration for subscription sub-broken',
+        ),
+      );
+      expect(errorSpy).toHaveBeenCalledWith(
+        expect.stringContaining('connection reset'),
+      );
+      // sub-1 still got checked despite sub-broken throwing first.
+      expect(billingRepository.findLatestBySubscriptionId).toHaveBeenCalledWith(
+        'sub-1',
+        'PAID',
+      );
+      errorSpy.mockRestore();
+    });
+  });
+
+  describe('outbound publish guards for incomplete snapshots', () => {
+    it('requestRenewal logs a warning and skips publish when the created request is missing required fields', async () => {
+      const warnSpy = jest.spyOn(Logger.prototype, 'warn').mockImplementation();
+      billingRepository.findLatestBySubscriptionId.mockResolvedValue(
+        baseBilling,
+      );
+      billingRepository.findPendingRequestBySubscriptionId.mockResolvedValue(
+        undefined,
+      );
+      medusaPlanService.getPlan.mockResolvedValue({
+        id: 'plan-1',
+        tier: 'Standard',
+        price: 20,
+        currency: 'USD',
+        tokenCredit: 100,
+        billingCycle: 'MONTHLY',
+      });
+      const incompleteRequest = {
+        ...baseBilling,
+        status: 'PENDING' as const,
+        billingState: 'RENEWAL' as const,
+        expAt: undefined,
+      };
+      billingRepository.createRequest.mockResolvedValue(incompleteRequest);
+
+      const result = await service.requestRenewal('user-1', 'sub-1');
+
+      expect(warnSpy).toHaveBeenCalledWith(
+        expect.stringContaining('incomplete snapshot'),
+      );
+      expect(rabbitMQService.publish).not.toHaveBeenCalled();
+      expect(result.billing).toBe(incompleteRequest);
+      warnSpy.mockRestore();
+    });
+
+    it('approveRequest logs a warning and skips publish when the updated billing is missing required fields', async () => {
+      const warnSpy = jest.spyOn(Logger.prototype, 'warn').mockImplementation();
+      const pendingRenewal: Billing = {
+        ...baseBilling,
+        id: 'billing-req-1',
+        status: 'PENDING',
+        billingState: 'RENEWAL',
+        tokenCredit: 50,
+      };
+      const payment: PaymentTransaction = {
+        id: 'payment-1',
+        billingId: 'billing-req-1',
+        userId: 'user-1',
+        amount: 20,
+        currency: 'USD',
+        status: 'PENDING',
+        createdAt: new Date().toISOString(),
+      };
+      billingRepository.findById.mockResolvedValue(pendingRenewal);
+      paymentService.findLatestForBilling.mockResolvedValue(payment);
+      billingRepository.findLatestBySubscriptionId.mockResolvedValue(
+        baseBilling,
+      );
+      const approvedButIncomplete: Billing = {
+        ...pendingRenewal,
+        status: 'PAID',
+        planId: undefined,
+      };
+      billingRepository.updateStatus.mockResolvedValue(approvedButIncomplete);
+
+      const result = await service.approveRequest('billing-req-1', 'admin-1');
+
+      expect(warnSpy).toHaveBeenCalledWith(
+        expect.stringContaining('incomplete snapshot'),
+      );
+      expect(rabbitMQService.publish).not.toHaveBeenCalled();
+      expect(result).toBe(approvedButIncomplete);
+      warnSpy.mockRestore();
     });
   });
 });

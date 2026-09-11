@@ -29,10 +29,7 @@ import { MedusaPlanService } from './medusaPlan';
 import { PaymentService } from './payment';
 
 const CACHE_TTL_SECONDS = 60;
-// TODO(pre-production): re-add the 7-day renewal window gate, removed for local dev testing.
-// See docs/architecture/rabbitmq-integration-tasks.md "Renewal timing rules".
 
-/** Statuses that represent "the last known plan snapshot" for a subscription, whether or not it's currently within its paid period. */
 const ACTIVE_SNAPSHOT_STATUSES: BillingStatus[] = ['PAID', 'EXPIRED'];
 
 const EXPIRY_CHECK_INTERVAL_MS = Number(
@@ -250,8 +247,6 @@ export class BillingService implements OnModuleInit, OnModuleDestroy {
 
     const plan = await this.medusaPlanService.getPlan(planId, userRole);
 
-    // If the current snapshot already lapsed, changing plans also renews it —
-    // there's no still-valid cycle left to just swap the plan on.
     const stillWithinCycle = new Date(snapshot.expAt).getTime() > Date.now();
     const expAt = stillWithinCycle
       ? new Date(snapshot.expAt)
@@ -273,10 +268,7 @@ export class BillingService implements OnModuleInit, OnModuleDestroy {
     return this.toRequestResult(billing, snapshot, plan);
   }
 
-  /**
-   * Bundles the confirmation-screen token math and the plan's KHQR details
-   * onto the created request, so the app renders confirm + pay from one call.
-   */
+
   private toRequestResult(
     billing: Billing,
     snapshot: Billing,
@@ -325,7 +317,9 @@ export class BillingService implements OnModuleInit, OnModuleDestroy {
       newTokenBalance,
     );
     if (!updated) {
-      throw new NotFoundException(`Billing ${billingId} not found`);
+      throw new NotFoundException(
+        `Billing ${billingId} was removed while the approval was being saved`,
+      );
     }
 
     await this.redisService.del(this.cacheKey(billingId));
@@ -343,7 +337,9 @@ export class BillingService implements OnModuleInit, OnModuleDestroy {
 
     const updated = await this.billingRepository.reject(billingId, reason);
     if (!updated) {
-      throw new NotFoundException(`Billing ${billingId} not found`);
+      throw new NotFoundException(
+        `Billing ${billingId} was removed while the rejection was being saved`,
+      );
     }
 
     await this.redisService.del(this.cacheKey(billingId));

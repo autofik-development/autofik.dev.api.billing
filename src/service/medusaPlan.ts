@@ -14,8 +14,6 @@ type MedusaPlanFeature = {
   displayOrder?: number;
 };
 
-// Medusa returns flat camelCase fields. The snake_case and `metadata.*` forms
-// below are legacy fallbacks kept so older plan records keep resolving.
 type MedusaPlan = {
   id: string;
   key?: string;
@@ -72,8 +70,7 @@ export class MedusaPlanService {
   }
 
   private async getMedusaPlans(): Promise<MedusaPlan[]> {
-    // Medusa wraps the payload as `{ status, message, code, data: { plans } }`.
-    // The unwrapped `{ plans }` form is kept as a fallback for older responses.
+
     const response = await this.fetchJson<{
       plans?: MedusaPlan[];
       data?: { plans?: MedusaPlan[] };

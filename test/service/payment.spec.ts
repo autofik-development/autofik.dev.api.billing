@@ -62,6 +62,15 @@ describe('PaymentService', () => {
     it('throws BadRequestException for a malformed billingId', async () => {
       await expect(
         service.submitPayment('user-1', { billingId: 'not-an-object-id' }),
+      ).rejects.toThrow(
+        new BadRequestException('billingId must be a valid ObjectId'),
+      );
+      expect(billingRepository.findById).not.toHaveBeenCalled();
+    });
+
+    it('throws BadRequestException for an empty billingId', async () => {
+      await expect(
+        service.submitPayment('user-1', { billingId: '' }),
       ).rejects.toThrow(BadRequestException);
     });
 
@@ -149,6 +158,39 @@ describe('PaymentService', () => {
         billing: pendingBilling,
         payment: createdPayment,
       });
+    });
+
+    it('propagates the error and does not create a payment when the S3 upload fails', async () => {
+      billingRepository.findById.mockResolvedValue(pendingBilling);
+      s3Service.uploadPaymentReceipt.mockRejectedValue(
+        new Error('S3 bucket unreachable'),
+      );
+
+      const file: UploadableFile = {
+        originalname: 'receipt.png',
+        mimetype: 'image/png',
+        buffer: Buffer.from('fake'),
+        size: 4,
+      };
+
+      await expect(
+        service.submitPayment('user-1', { billingId: validBillingId }, file),
+      ).rejects.toThrow('S3 bucket unreachable');
+      expect(paymentRepository.createPayment).not.toHaveBeenCalled();
+    });
+
+    it('propagates the error when persisting the payment fails', async () => {
+      billingRepository.findById.mockResolvedValue(pendingBilling);
+      paymentRepository.createPayment.mockRejectedValue(
+        new Error('duplicate key error'),
+      );
+
+      await expect(
+        service.submitPayment('user-1', {
+          billingId: validBillingId,
+          transactionHash: '0xabc',
+        }),
+      ).rejects.toThrow('duplicate key error');
     });
 
     it('accepts a transactionHash without a receipt file', async () => {
