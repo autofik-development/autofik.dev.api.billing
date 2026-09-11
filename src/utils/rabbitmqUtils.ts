@@ -6,6 +6,7 @@ import {
 } from '@nestjs/common';
 import * as amqplib from 'amqplib';
 import { rabbitmqConfig } from '../config/rabbitmqConfig';
+import { errorMessage, errorStack } from './errorUtils';
 
 @Injectable()
 export class RabbitMQService implements OnModuleInit, OnModuleDestroy {
@@ -39,13 +40,22 @@ export class RabbitMQService implements OnModuleInit, OnModuleDestroy {
   }
 
   publish(routingKey: string, payload: unknown): void {
-    const channel = this.requireChannel();
-    channel.publish(
-      this.config.exchange,
-      routingKey,
-      Buffer.from(JSON.stringify(payload)),
-      { contentType: 'application/json', persistent: true },
-    );
+    try {
+      const channel = this.requireChannel();
+      channel.publish(
+        this.config.exchange,
+        routingKey,
+        Buffer.from(JSON.stringify(payload)),
+        { contentType: 'application/json', persistent: true },
+      );
+    } catch (error) {
+      this.logger.error(
+        `Failed to publish routingKey=${routingKey} exchange=${this.config.exchange}: ${errorMessage(error)}`,
+        errorStack(error),
+      );
+
+      throw error;
+    }
   }
 
   async subscribe(
@@ -66,7 +76,8 @@ export class RabbitMQService implements OnModuleInit, OnModuleDestroy {
         .then(() => channel.ack(message))
         .catch((error) => {
           this.logger.error(
-            `Error handling message from ${queue}: ${error instanceof Error ? error.message : error}`,
+            `Error handling message from ${queue}: ${errorMessage(error)}`,
+            errorStack(error),
           );
           channel.nack(message, false, false);
         });

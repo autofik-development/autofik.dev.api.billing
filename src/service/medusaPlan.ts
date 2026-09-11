@@ -2,12 +2,14 @@ import {
   BadRequestException,
   ForbiddenException,
   Injectable,
+  Logger,
   NotFoundException,
   ServiceUnavailableException,
 } from '@nestjs/common';
 import { medusaConfig } from '../config/medusaConfig';
 import { Plan, PlanFeature } from '../entities/plan';
 import { BillingCycle, PlanTier, UserRole } from '../enum';
+import { errorMessage } from '../utils/errorUtils';
 
 type MedusaPlanFeature = {
   feature?: string;
@@ -40,6 +42,7 @@ type MedusaPlan = {
 
 @Injectable()
 export class MedusaPlanService {
+  private readonly logger = new Logger(MedusaPlanService.name);
   private readonly config = medusaConfig();
 
   async getPlan(planId: string, userRole?: UserRole): Promise<Plan> {
@@ -70,7 +73,6 @@ export class MedusaPlanService {
   }
 
   private async getMedusaPlans(): Promise<MedusaPlan[]> {
-
     const response = await this.fetchJson<{
       plans?: MedusaPlan[];
       data?: { plans?: MedusaPlan[] };
@@ -88,7 +90,11 @@ export class MedusaPlanService {
           'x-publishable-api-key': this.config.publishableKey,
         },
       });
-    } catch {
+    } catch (error) {
+      this.logger.error(
+        `Medusa request failed path=${path}: ${errorMessage(error)}`,
+      );
+
       throw new ServiceUnavailableException(
         'Medusa plan service is unavailable',
       );
@@ -99,16 +105,26 @@ export class MedusaPlanService {
     const message = this.getResponseMessage(body);
 
     if (response.status === 400) {
+      this.logger.warn(
+        `Medusa request rejected path=${path}: ${message ?? 'no message'}`,
+      );
+
       throw new BadRequestException(
         message ?? `Medusa plan service rejected request ${path}`,
       );
     }
 
     if (response.status === 404) {
+      this.logger.warn(`Medusa resource not found path=${path}`);
+
       throw new NotFoundException(message ?? 'Plan not found');
     }
 
     if (!response.ok) {
+      this.logger.error(
+        `Medusa request failed path=${path} status=${response.status}: ${message ?? 'no message'}`,
+      );
+
       throw new ServiceUnavailableException(
         message ?? `Medusa plan service returned ${response.status}`,
       );

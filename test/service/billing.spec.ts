@@ -23,7 +23,7 @@ describe('BillingService', () => {
   let paymentService: jest.Mocked<PaymentService>;
 
   const baseBilling: Billing = {
-    id: 'billing-1',
+    id: '507f1f77bcf86cd799439011',
     userId: 'user-1',
     subscriptionId: 'sub-1',
     planId: 'plan-1',
@@ -431,7 +431,7 @@ describe('BillingService', () => {
   describe('approveRequest', () => {
     const pendingRenewal: Billing = {
       ...baseBilling,
-      id: 'billing-req-1',
+      id: '507f1f77bcf86cd799439012',
       status: 'PENDING',
       billingState: 'RENEWAL',
       tokenCredit: 50,
@@ -439,7 +439,7 @@ describe('BillingService', () => {
 
     const payment: PaymentTransaction = {
       id: 'payment-1',
-      billingId: 'billing-req-1',
+      billingId: '507f1f77bcf86cd799439012',
       userId: 'user-1',
       amount: 20,
       currency: 'USD',
@@ -460,7 +460,10 @@ describe('BillingService', () => {
       };
       billingRepository.updateStatus.mockResolvedValue(approved);
 
-      const result = await service.approveRequest('billing-req-1', 'admin-1');
+      const result = await service.approveRequest(
+        '507f1f77bcf86cd799439012',
+        'admin-1',
+      );
 
       expect(paymentService.updatePaymentStatus).toHaveBeenCalledWith(
         'payment-1',
@@ -468,11 +471,13 @@ describe('BillingService', () => {
         expect.any(Date),
       );
       expect(billingRepository.updateStatus).toHaveBeenCalledWith(
-        'billing-req-1',
+        '507f1f77bcf86cd799439012',
         'PAID',
         150,
       );
-      expect(redisService.del).toHaveBeenCalledWith('billing:billing-req-1');
+      expect(redisService.del).toHaveBeenCalledWith(
+        'billing:507f1f77bcf86cd799439012',
+      );
       expect(rabbitMQService.publish).toHaveBeenCalledWith(
         'billing.subscription_renewed',
         expect.objectContaining({ eventType: 'subscription.renewed' }),
@@ -485,7 +490,7 @@ describe('BillingService', () => {
       paymentService.findLatestForBilling.mockResolvedValue(undefined);
 
       await expect(
-        service.approveRequest('billing-req-1', 'admin-1'),
+        service.approveRequest('507f1f77bcf86cd799439012', 'admin-1'),
       ).rejects.toThrow(BadRequestException);
     });
 
@@ -496,7 +501,7 @@ describe('BillingService', () => {
       });
 
       await expect(
-        service.approveRequest('billing-1', 'admin-1'),
+        service.approveRequest('507f1f77bcf86cd799439011', 'admin-1'),
       ).rejects.toThrow(BadRequestException);
     });
 
@@ -504,7 +509,7 @@ describe('BillingService', () => {
       billingRepository.findById.mockResolvedValue(undefined);
 
       await expect(
-        service.approveRequest('missing', 'admin-1'),
+        service.approveRequest('507f1f77bcf86cd799439099', 'admin-1'),
       ).rejects.toThrow(NotFoundException);
     });
 
@@ -517,10 +522,10 @@ describe('BillingService', () => {
       billingRepository.updateStatus.mockResolvedValue(undefined);
 
       await expect(
-        service.approveRequest('billing-req-1', 'admin-1'),
+        service.approveRequest('507f1f77bcf86cd799439012', 'admin-1'),
       ).rejects.toThrow(
         new NotFoundException(
-          'Billing billing-req-1 was removed while the approval was being saved',
+          'Billing 507f1f77bcf86cd799439012 was removed while the approval was being saved',
         ),
       );
       // Payment was already marked SUCCESS before the missing-row check fires.
@@ -536,7 +541,7 @@ describe('BillingService', () => {
   describe('rejectRequest', () => {
     const pendingRenewal: Billing = {
       ...baseBilling,
-      id: 'billing-req-1',
+      id: '507f1f77bcf86cd799439012',
       status: 'PENDING',
       billingState: 'RENEWAL',
     };
@@ -545,7 +550,7 @@ describe('BillingService', () => {
       billingRepository.findById.mockResolvedValue(pendingRenewal);
       const payment: PaymentTransaction = {
         id: 'payment-1',
-        billingId: 'billing-req-1',
+        billingId: '507f1f77bcf86cd799439012',
         userId: 'user-1',
         amount: 20,
         currency: 'USD',
@@ -561,7 +566,7 @@ describe('BillingService', () => {
       billingRepository.reject.mockResolvedValue(rejected);
 
       const result = await service.rejectRequest(
-        'billing-req-1',
+        '507f1f77bcf86cd799439012',
         'AMOUNT_MISMATCH',
       );
 
@@ -570,10 +575,12 @@ describe('BillingService', () => {
         'FAILED',
       );
       expect(billingRepository.reject).toHaveBeenCalledWith(
-        'billing-req-1',
+        '507f1f77bcf86cd799439012',
         'AMOUNT_MISMATCH',
       );
-      expect(redisService.del).toHaveBeenCalledWith('billing:billing-req-1');
+      expect(redisService.del).toHaveBeenCalledWith(
+        'billing:507f1f77bcf86cd799439012',
+      );
       expect(result).toBe(rejected);
     });
 
@@ -585,7 +592,10 @@ describe('BillingService', () => {
         status: 'FAILED',
       });
 
-      await service.rejectRequest('billing-req-1', 'INVALID_RECEIPT');
+      await service.rejectRequest(
+        '507f1f77bcf86cd799439012',
+        'INVALID_RECEIPT',
+      );
 
       expect(paymentService.updatePaymentStatus).not.toHaveBeenCalled();
     });
@@ -594,7 +604,7 @@ describe('BillingService', () => {
       billingRepository.findById.mockResolvedValue(undefined);
 
       await expect(
-        service.rejectRequest('missing', 'INVALID_RECEIPT'),
+        service.rejectRequest('507f1f77bcf86cd799439099', 'INVALID_RECEIPT'),
       ).rejects.toThrow(NotFoundException);
     });
 
@@ -605,7 +615,7 @@ describe('BillingService', () => {
       });
 
       await expect(
-        service.rejectRequest('billing-1', 'INVALID_RECEIPT'),
+        service.rejectRequest('507f1f77bcf86cd799439011', 'INVALID_RECEIPT'),
       ).rejects.toThrow(BadRequestException);
       expect(paymentService.findLatestForBilling).not.toHaveBeenCalled();
     });
@@ -616,10 +626,10 @@ describe('BillingService', () => {
       billingRepository.reject.mockResolvedValue(undefined);
 
       await expect(
-        service.rejectRequest('billing-req-1', 'INVALID_RECEIPT'),
+        service.rejectRequest('507f1f77bcf86cd799439012', 'INVALID_RECEIPT'),
       ).rejects.toThrow(
         new NotFoundException(
-          'Billing billing-req-1 was removed while the rejection was being saved',
+          'Billing 507f1f77bcf86cd799439012 was removed while the rejection was being saved',
         ),
       );
     });
@@ -629,7 +639,7 @@ describe('BillingService', () => {
     it('returns the cached value without hitting the repository', async () => {
       redisService.get.mockResolvedValue(baseBilling);
 
-      const result = await service.findById('billing-1');
+      const result = await service.findById('507f1f77bcf86cd799439011');
 
       expect(billingRepository.findById).not.toHaveBeenCalled();
       expect(result).toBe(baseBilling);
@@ -639,11 +649,13 @@ describe('BillingService', () => {
       redisService.get.mockResolvedValue(undefined);
       billingRepository.findById.mockResolvedValue(baseBilling);
 
-      const result = await service.findById('billing-1');
+      const result = await service.findById('507f1f77bcf86cd799439011');
 
-      expect(billingRepository.findById).toHaveBeenCalledWith('billing-1');
+      expect(billingRepository.findById).toHaveBeenCalledWith(
+        '507f1f77bcf86cd799439011',
+      );
       expect(redisService.set).toHaveBeenCalledWith(
-        'billing:billing-1',
+        'billing:507f1f77bcf86cd799439011',
         baseBilling,
         60,
       );
@@ -654,9 +666,9 @@ describe('BillingService', () => {
       redisService.get.mockResolvedValue(undefined);
       billingRepository.findById.mockResolvedValue(undefined);
 
-      await expect(service.findById('missing')).rejects.toThrow(
-        NotFoundException,
-      );
+      await expect(
+        service.findById('507f1f77bcf86cd799439099'),
+      ).rejects.toThrow(NotFoundException);
     });
   });
 
@@ -665,13 +677,18 @@ describe('BillingService', () => {
       const updated = { ...baseBilling, status: 'CANCELLED' as const };
       billingRepository.updateStatus.mockResolvedValue(updated);
 
-      const result = await service.updateStatus('billing-1', 'CANCELLED');
-
-      expect(billingRepository.updateStatus).toHaveBeenCalledWith(
-        'billing-1',
+      const result = await service.updateStatus(
+        '507f1f77bcf86cd799439011',
         'CANCELLED',
       );
-      expect(redisService.del).toHaveBeenCalledWith('billing:billing-1');
+
+      expect(billingRepository.updateStatus).toHaveBeenCalledWith(
+        '507f1f77bcf86cd799439011',
+        'CANCELLED',
+      );
+      expect(redisService.del).toHaveBeenCalledWith(
+        'billing:507f1f77bcf86cd799439011',
+      );
       expect(rabbitMQService.publish).toHaveBeenCalledWith(
         'billing.status_changed',
         updated,
@@ -683,7 +700,7 @@ describe('BillingService', () => {
       billingRepository.updateStatus.mockResolvedValue(undefined);
 
       await expect(
-        service.updateStatus('missing', 'CANCELLED'),
+        service.updateStatus('507f1f77bcf86cd799439099', 'CANCELLED'),
       ).rejects.toThrow(NotFoundException);
     });
   });
@@ -848,14 +865,14 @@ describe('BillingService', () => {
       const warnSpy = jest.spyOn(Logger.prototype, 'warn').mockImplementation();
       const pendingRenewal: Billing = {
         ...baseBilling,
-        id: 'billing-req-1',
+        id: '507f1f77bcf86cd799439012',
         status: 'PENDING',
         billingState: 'RENEWAL',
         tokenCredit: 50,
       };
       const payment: PaymentTransaction = {
         id: 'payment-1',
-        billingId: 'billing-req-1',
+        billingId: '507f1f77bcf86cd799439012',
         userId: 'user-1',
         amount: 20,
         currency: 'USD',
@@ -874,7 +891,10 @@ describe('BillingService', () => {
       };
       billingRepository.updateStatus.mockResolvedValue(approvedButIncomplete);
 
-      const result = await service.approveRequest('billing-req-1', 'admin-1');
+      const result = await service.approveRequest(
+        '507f1f77bcf86cd799439012',
+        'admin-1',
+      );
 
       expect(warnSpy).toHaveBeenCalledWith(
         expect.stringContaining('incomplete snapshot'),

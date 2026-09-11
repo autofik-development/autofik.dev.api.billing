@@ -1,8 +1,9 @@
 import { PutObjectCommand, S3Client } from '@aws-sdk/client-s3';
-import { BadRequestException, Injectable } from '@nestjs/common';
+import { BadRequestException, Injectable, Logger } from '@nestjs/common';
 import { randomUUID } from 'crypto';
 import { extname } from 'path';
 import { s3Config } from '../config/s3Config';
+import { errorMessage, errorStack } from './errorUtils';
 
 export interface UploadedReceipt {
   receiptKey: string;
@@ -18,6 +19,7 @@ export interface UploadableFile {
 
 @Injectable()
 export class S3Service {
+  private readonly logger = new Logger(S3Service.name);
   private readonly config = s3Config();
   private readonly client = new S3Client({
     region: this.config.region,
@@ -39,14 +41,23 @@ export class S3Service {
 
     const key = this.buildReceiptKey(file.originalname);
 
-    await this.client.send(
-      new PutObjectCommand({
-        Bucket: this.config.bucket,
-        Key: key,
-        Body: file.buffer,
-        ContentType: file.mimetype,
-      }),
-    );
+    try {
+      await this.client.send(
+        new PutObjectCommand({
+          Bucket: this.config.bucket,
+          Key: key,
+          Body: file.buffer,
+          ContentType: file.mimetype,
+        }),
+      );
+    } catch (error) {
+      this.logger.error(
+        `S3 upload failed bucket=${this.config.bucket} key=${key}: ${errorMessage(error)}`,
+        errorStack(error),
+      );
+
+      throw error;
+    }
 
     return {
       receiptKey: key,

@@ -6,6 +6,7 @@ import {
 } from '@nestjs/common';
 import Redis from 'ioredis';
 import { redisConfig } from '../config/redisConfig';
+import { errorMessage, errorStack } from './errorUtils';
 
 @Injectable()
 export class RedisService implements OnModuleInit, OnModuleDestroy {
@@ -41,20 +42,47 @@ export class RedisService implements OnModuleInit, OnModuleDestroy {
   }
 
   async get<T>(key: string): Promise<T | undefined> {
-    const value = await this.client.get(key);
-    return value ? (JSON.parse(value) as T) : undefined;
+    try {
+      const value = await this.client.get(key);
+      return value ? (JSON.parse(value) as T) : undefined;
+    } catch (error) {
+      this.logger.error(
+        `Redis get failed key=${key}: ${errorMessage(error)}`,
+        errorStack(error),
+      );
+
+      throw error;
+    }
   }
 
   async set(key: string, value: unknown, ttlSeconds?: number): Promise<void> {
-    const payload = JSON.stringify(value);
-    if (ttlSeconds) {
-      await this.client.set(key, payload, 'EX', ttlSeconds);
-    } else {
-      await this.client.set(key, payload);
+    try {
+      const payload = JSON.stringify(value);
+      if (ttlSeconds) {
+        await this.client.set(key, payload, 'EX', ttlSeconds);
+      } else {
+        await this.client.set(key, payload);
+      }
+    } catch (error) {
+      this.logger.error(
+        `Redis set failed key=${key}: ${errorMessage(error)}`,
+        errorStack(error),
+      );
+
+      throw error;
     }
   }
 
   async del(key: string): Promise<void> {
-    await this.client.del(key);
+    try {
+      await this.client.del(key);
+    } catch (error) {
+      this.logger.error(
+        `Redis del failed key=${key}: ${errorMessage(error)}`,
+        errorStack(error),
+      );
+
+      throw error;
+    }
   }
 }

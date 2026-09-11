@@ -4,11 +4,11 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import { ObjectId } from 'mongodb';
 import { Billing } from '../entities/billing';
 import { CreatePaymentInput, PaymentTransaction } from '../entities/payment';
 import { BillingRepository } from '../repository/billing';
 import { PaymentRepository } from '../repository/payment';
+import { assertObjectId } from '../utils/mongoUtils';
 import { S3Service, UploadableFile } from '../utils/s3Utils';
 
 export interface PaymentSubmission {
@@ -29,7 +29,7 @@ export class PaymentService {
     input: CreatePaymentInput,
     receipt?: UploadableFile,
   ): Promise<PaymentSubmission> {
-    this.assertObjectId(input.billingId, 'billingId');
+    assertObjectId(input.billingId, 'billingId');
 
     const billing = await this.billingRepository.findById(input.billingId);
     if (!billing) {
@@ -92,11 +92,5 @@ export class PaymentService {
       status,
       paidAt,
     );
-  }
-
-  private assertObjectId(value: string, field: string): void {
-    if (!ObjectId.isValid(value)) {
-      throw new BadRequestException(`${field} must be a valid ObjectId`);
-    }
   }
 }

@@ -1,8 +1,10 @@
 import 'dotenv/config';
+import { Logger } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 import { AppModule } from './app.module';
 import { AppLogger } from './utils/appLogger';
+import { errorMessage, errorStack } from './utils/errorUtils';
 import { GlobalExceptionFilter } from './utils/exceptionFilter';
 
 async function bootstrap() {
@@ -21,4 +23,11 @@ async function bootstrap() {
 
   await app.listen(process.env.PORT ?? 4041);
 }
-void bootstrap();
+
+bootstrap().catch((error: unknown) => {
+  new Logger('Bootstrap').error(
+    `Application failed to start: ${errorMessage(error)}`,
+    errorStack(error),
+  );
+  process.exit(1);
+});
