@@ -62,9 +62,7 @@ describe('PaymentService', () => {
     it('throws BadRequestException for a malformed billingId', async () => {
       await expect(
         service.submitPayment('user-1', { billingId: 'not-an-object-id' }),
-      ).rejects.toThrow(
-        new BadRequestException('billingId must be a valid ObjectId'),
-      );
+      ).rejects.toThrow(new BadRequestException('billingId is invalid'));
       expect(billingRepository.findById).not.toHaveBeenCalled();
     });
 

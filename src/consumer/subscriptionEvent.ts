@@ -1,6 +1,7 @@
 import { Injectable, Logger, OnModuleInit } from '@nestjs/common';
 import { SubscriptionApprovedEvent } from '../entities/subscriptionEvent';
 import { BillingService } from '../service/billing';
+import { errorMessage, errorStack } from '../utils/errorUtils';
 import { RabbitMQService } from '../utils/rabbitmqUtils';
 
 const QUEUE = 'billing.subscription-events';
@@ -16,19 +17,40 @@ export class SubscriptionEventConsumer implements OnModuleInit {
   ) {}
 
   async onModuleInit(): Promise<void> {
-    await this.rabbitMQService.subscribe(QUEUE, ROUTING_PATTERN, (payload) =>
-      this.handle(payload as SubscriptionApprovedEvent),
-    );
-    this.logger.log(`Listening on queue "${QUEUE}" (${ROUTING_PATTERN})`);
+    try {
+      await this.rabbitMQService.subscribe(QUEUE, ROUTING_PATTERN, (payload) =>
+        this.handle(payload as SubscriptionApprovedEvent),
+      );
+      this.logger.log(`Listening on queue "${QUEUE}" (${ROUTING_PATTERN})`);
+    } catch (error) {
+      this.logger.error(
+        `Failed to subscribe to queue "${QUEUE}" (${ROUTING_PATTERN}): ${errorMessage(error)}`,
+        errorStack(error),
+      );
+
+      throw error;
+    }
   }
 
   private async handle(event: SubscriptionApprovedEvent): Promise<void> {
-    switch (event.eventType) {
-      case 'subscription.approved':
-        await this.billingService.recordFromApproval(event);
-        return;
-      default:
-        this.logger.debug(`Ignoring unhandled eventType: ${event.eventType}`);
+    this.logger.log(`handle start eventType=${event.eventType}`);
+
+    try {
+      switch (event.eventType) {
+        case 'subscription.approved':
+          await this.billingService.recordFromApproval(event);
+          this.logger.log(`handle success eventType=${event.eventType}`);
+          return;
+        default:
+          this.logger.debug(`Ignoring unhandled eventType: ${event.eventType}`);
+      }
+    } catch (error) {
+      this.logger.error(
+        `handle failed eventType=${event.eventType}: ${errorMessage(error)}`,
+        errorStack(error),
+      );
+
+      throw error;
     }
   }
 }

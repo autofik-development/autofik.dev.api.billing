@@ -2,6 +2,7 @@ import {
   Body,
   Controller,
   Headers,
+  Logger,
   Param,
   Post,
   UploadedFile,
@@ -18,6 +19,7 @@ import {
 } from '@nestjs/swagger';
 import type { CreatePaymentInput } from '../entities/payment';
 import { PaymentService } from '../service/payment';
+import { errorMessage, errorStack } from '../utils/errorUtils';
 import type { UploadableFile } from '../utils/s3Utils';
 import { successResponse } from '../utils/responseUtils';
 
@@ -32,13 +34,16 @@ const USER_ID_HEADER = {
 @ApiTags('billings')
 @Controller('billings')
 export class BillingPaymentController {
+  private readonly logger = new Logger(BillingPaymentController.name);
+
   constructor(private readonly paymentService: PaymentService) {}
 
   @Post(':billingId/payment')
   @UseInterceptors(FileInterceptor('receipt'))
   @ApiConsumes('multipart/form-data')
   @ApiOperation({
-    summary: 'Submit payment evidence for a pending renewal/plan-change request',
+    summary:
+      'Submit payment evidence for a pending renewal/plan-change request',
   })
   @ApiParam({ name: 'billingId' })
   @ApiHeader(USER_ID_HEADER)
@@ -61,16 +66,33 @@ export class BillingPaymentController {
     @UploadedFile() receipt?: UploadableFile,
     @Headers('x-user-id') userId?: string,
   ) {
-    const result = await this.paymentService.submitPayment(
-      userId ?? DEFAULT_TEMP_USER_ID,
-      { billingId, ...body },
-      receipt,
+    const resolvedUserId = userId ?? DEFAULT_TEMP_USER_ID;
+
+    this.logger.log(
+      `submitPayment start billingId=${billingId} userId=${resolvedUserId} hasReceiptFile=${Boolean(receipt)}`,
     );
 
-    return successResponse(
-      result,
-      'Payment evidence submitted successfully',
-      'BILLING_PAYMENT_SUBMIT_SUCCESS',
-    );
+    try {
+      const result = await this.paymentService.submitPayment(
+        resolvedUserId,
+        { billingId, ...body },
+        receipt,
+      );
+
+      this.logger.log(`submitPayment success billingId=${billingId}`);
+
+      return successResponse(
+        result,
+        'Payment evidence submitted successfully',
+        'BILLING_PAYMENT_SUBMIT_SUCCESS',
+      );
+    } catch (error) {
+      this.logger.error(
+        `submitPayment failed billingId=${billingId} userId=${resolvedUserId}: ${errorMessage(error)}`,
+        errorStack(error),
+      );
+
+      throw error;
+    }
   }
 }

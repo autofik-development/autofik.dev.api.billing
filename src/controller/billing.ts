@@ -3,6 +3,7 @@ import {
   Controller,
   Get,
   Headers,
+  Logger,
   Param,
   Patch,
   Post,
@@ -21,6 +22,7 @@ import {
 import type { CreateBillingInput } from '../entities/billing';
 import type { BillingStatus, UserRole } from '../enum';
 import { BillingService } from '../service/billing';
+import { errorMessage, errorStack } from '../utils/errorUtils';
 import { successResponse } from '../utils/responseUtils';
 
 const DEFAULT_TEMP_USER_ID = '00000000-0000-4000-8000-000000000001';
@@ -114,6 +116,8 @@ const BILLING_REQUEST_RESULT_SCHEMA = envelope({
 @ApiTags('billings')
 @Controller('billings')
 export class BillingController {
+  private readonly logger = new Logger(BillingController.name);
+
   constructor(private readonly billingService: BillingService) {}
 
   @Post()
@@ -132,39 +136,80 @@ export class BillingController {
     },
   })
   async create(@Body() body: CreateBillingInput) {
-    const billing = await this.billingService.create(body);
-    return successResponse(
-      billing,
-      'Billing created successfully',
-      'BILLING_CREATE_SUCCESS',
-    );
+    this.logger.log(`create start userId=${body.userId}`);
+
+    try {
+      const billing = await this.billingService.create(body);
+
+      this.logger.log(`create success billingId=${billing.id}`);
+
+      return successResponse(
+        billing,
+        'Billing created successfully',
+        'BILLING_CREATE_SUCCESS',
+      );
+    } catch (error) {
+      this.logger.error(
+        `create failed userId=${body.userId}: ${errorMessage(error)}`,
+        errorStack(error),
+      );
+
+      throw error;
+    }
   }
 
   @Get()
   @ApiOperation({ summary: 'List billings, optionally filtered by user' })
   @ApiQuery({ name: 'userId', required: false })
   async findAll(@Query('userId') userId?: string) {
-    const billings = userId
-      ? await this.billingService.listByUser(userId)
-      : await this.billingService.list();
+    this.logger.log(`findAll start userId=${userId ?? 'all'}`);
 
-    return successResponse(
-      billings,
-      'Billings retrieved successfully',
-      'BILLING_LIST_SUCCESS',
-    );
+    try {
+      const billings = userId
+        ? await this.billingService.listByUser(userId)
+        : await this.billingService.list();
+
+      this.logger.log(`findAll success count=${billings.length}`);
+
+      return successResponse(
+        billings,
+        'Billings retrieved successfully',
+        'BILLING_LIST_SUCCESS',
+      );
+    } catch (error) {
+      this.logger.error(
+        `findAll failed userId=${userId ?? 'all'}: ${errorMessage(error)}`,
+        errorStack(error),
+      );
+
+      throw error;
+    }
   }
 
   @Get(':billingId')
   @ApiOperation({ summary: 'Get a billing by id' })
   @ApiParam({ name: 'billingId' })
   async findOne(@Param('billingId') billingId: string) {
-    const billing = await this.billingService.findById(billingId);
-    return successResponse(
-      billing,
-      'Billing retrieved successfully',
-      'BILLING_GET_SUCCESS',
-    );
+    this.logger.log(`findOne start billingId=${billingId}`);
+
+    try {
+      const billing = await this.billingService.findById(billingId);
+
+      this.logger.log(`findOne success billingId=${billingId}`);
+
+      return successResponse(
+        billing,
+        'Billing retrieved successfully',
+        'BILLING_GET_SUCCESS',
+      );
+    } catch (error) {
+      this.logger.error(
+        `findOne failed billingId=${billingId}: ${errorMessage(error)}`,
+        errorStack(error),
+      );
+
+      throw error;
+    }
   }
 
   @Patch(':billingId/status')
@@ -186,12 +231,28 @@ export class BillingController {
     @Param('billingId') billingId: string,
     @Body('status') status: BillingStatus,
   ) {
-    const billing = await this.billingService.updateStatus(billingId, status);
-    return successResponse(
-      billing,
-      'Billing status updated successfully',
-      'BILLING_STATUS_UPDATE_SUCCESS',
+    this.logger.log(
+      `updateStatus start billingId=${billingId} status=${status}`,
     );
+
+    try {
+      const billing = await this.billingService.updateStatus(billingId, status);
+
+      this.logger.log(`updateStatus success billingId=${billingId}`);
+
+      return successResponse(
+        billing,
+        'Billing status updated successfully',
+        'BILLING_STATUS_UPDATE_SUCCESS',
+      );
+    } catch (error) {
+      this.logger.error(
+        `updateStatus failed billingId=${billingId} status=${status}: ${errorMessage(error)}`,
+        errorStack(error),
+      );
+
+      throw error;
+    }
   }
 
   @Get('subscriptions/:subscriptionId/current')
@@ -208,16 +269,35 @@ export class BillingController {
     @Param('subscriptionId') subscriptionId: string,
     @Headers('x-user-id') userId?: string,
   ) {
-    const summary = await this.billingService.getCurrentSubscription(
-      userId ?? DEFAULT_TEMP_USER_ID,
-      subscriptionId,
+    const resolvedUserId = userId ?? DEFAULT_TEMP_USER_ID;
+
+    this.logger.log(
+      `currentSubscription start subscriptionId=${subscriptionId} userId=${resolvedUserId}`,
     );
 
-    return successResponse(
-      summary,
-      'Current subscription retrieved successfully',
-      'BILLING_CURRENT_SUBSCRIPTION_SUCCESS',
-    );
+    try {
+      const summary = await this.billingService.getCurrentSubscription(
+        resolvedUserId,
+        subscriptionId,
+      );
+
+      this.logger.log(
+        `currentSubscription success subscriptionId=${subscriptionId}`,
+      );
+
+      return successResponse(
+        summary,
+        'Current subscription retrieved successfully',
+        'BILLING_CURRENT_SUBSCRIPTION_SUCCESS',
+      );
+    } catch (error) {
+      this.logger.error(
+        `currentSubscription failed subscriptionId=${subscriptionId} userId=${resolvedUserId}: ${errorMessage(error)}`,
+        errorStack(error),
+      );
+
+      throw error;
+    }
   }
 
   @Post('subscriptions/:subscriptionId/renew')
@@ -235,16 +315,33 @@ export class BillingController {
     @Param('subscriptionId') subscriptionId: string,
     @Headers('x-user-id') userId?: string,
   ) {
-    const result = await this.billingService.requestRenewal(
-      userId ?? DEFAULT_TEMP_USER_ID,
-      subscriptionId,
+    const resolvedUserId = userId ?? DEFAULT_TEMP_USER_ID;
+
+    this.logger.log(
+      `renew start subscriptionId=${subscriptionId} userId=${resolvedUserId}`,
     );
 
-    return successResponse(
-      result,
-      'Renewal requested successfully',
-      'BILLING_RENEWAL_REQUEST_SUCCESS',
-    );
+    try {
+      const result = await this.billingService.requestRenewal(
+        resolvedUserId,
+        subscriptionId,
+      );
+
+      this.logger.log(`renew success subscriptionId=${subscriptionId}`);
+
+      return successResponse(
+        result,
+        'Renewal requested successfully',
+        'BILLING_RENEWAL_REQUEST_SUCCESS',
+      );
+    } catch (error) {
+      this.logger.error(
+        `renew failed subscriptionId=${subscriptionId} userId=${resolvedUserId}: ${errorMessage(error)}`,
+        errorStack(error),
+      );
+
+      throw error;
+    }
   }
 
   @Post('subscriptions/:subscriptionId/change-plan')
@@ -272,24 +369,43 @@ export class BillingController {
     @Headers('x-user-id') userId?: string,
     @Headers('x-user-role') userRole?: string,
   ) {
-    const result = await this.billingService.requestPlanChange(
-      userId ?? DEFAULT_TEMP_USER_ID,
-      toUserRole(userRole),
-      subscriptionId,
-      planId,
+    const resolvedUserId = userId ?? DEFAULT_TEMP_USER_ID;
+
+    this.logger.log(
+      `changePlan start subscriptionId=${subscriptionId} planId=${planId} userId=${resolvedUserId}`,
     );
 
-    return successResponse(
-      result,
-      'Plan change requested successfully',
-      'BILLING_PLAN_CHANGE_REQUEST_SUCCESS',
-    );
+    try {
+      const result = await this.billingService.requestPlanChange(
+        resolvedUserId,
+        toUserRole(userRole),
+        subscriptionId,
+        planId,
+      );
+
+      this.logger.log(`changePlan success subscriptionId=${subscriptionId}`);
+
+      return successResponse(
+        result,
+        'Plan change requested successfully',
+        'BILLING_PLAN_CHANGE_REQUEST_SUCCESS',
+      );
+    } catch (error) {
+      this.logger.error(
+        `changePlan failed subscriptionId=${subscriptionId} planId=${planId} userId=${resolvedUserId}: ${errorMessage(error)}`,
+        errorStack(error),
+      );
+
+      throw error;
+    }
   }
 }
 
 @ApiTags('admin/billings')
 @Controller('admin/billings')
 export class AdminBillingController {
+  private readonly logger = new Logger(AdminBillingController.name);
+
   constructor(private readonly billingService: BillingService) {}
 
   @Post(':billingId/approve')
@@ -305,16 +421,33 @@ export class AdminBillingController {
     @Param('billingId') billingId: string,
     @Body('adminId') adminId?: string,
   ) {
-    const billing = await this.billingService.approveRequest(
-      billingId,
-      adminId ?? DEFAULT_TEMP_ADMIN_ID,
+    const resolvedAdminId = adminId ?? DEFAULT_TEMP_ADMIN_ID;
+
+    this.logger.log(
+      `approve start billingId=${billingId} adminId=${resolvedAdminId}`,
     );
 
-    return successResponse(
-      billing,
-      'Billing request approved successfully',
-      'ADMIN_BILLING_APPROVE_SUCCESS',
-    );
+    try {
+      const billing = await this.billingService.approveRequest(
+        billingId,
+        resolvedAdminId,
+      );
+
+      this.logger.log(`approve success billingId=${billingId}`);
+
+      return successResponse(
+        billing,
+        'Billing request approved successfully',
+        'ADMIN_BILLING_APPROVE_SUCCESS',
+      );
+    } catch (error) {
+      this.logger.error(
+        `approve failed billingId=${billingId} adminId=${resolvedAdminId}: ${errorMessage(error)}`,
+        errorStack(error),
+      );
+
+      throw error;
+    }
   }
 
   @Post(':billingId/reject')
@@ -334,13 +467,29 @@ export class AdminBillingController {
     @Param('billingId') billingId: string,
     @Body('reason') reason: string,
   ) {
-    const billing = await this.billingService.rejectRequest(billingId, reason);
+    this.logger.log(`reject start billingId=${billingId}`);
 
-    return successResponse(
-      billing,
-      'Billing request rejected successfully',
-      'ADMIN_BILLING_REJECT_SUCCESS',
-    );
+    try {
+      const billing = await this.billingService.rejectRequest(
+        billingId,
+        reason,
+      );
+
+      this.logger.log(`reject success billingId=${billingId}`);
+
+      return successResponse(
+        billing,
+        'Billing request rejected successfully',
+        'ADMIN_BILLING_REJECT_SUCCESS',
+      );
+    } catch (error) {
+      this.logger.error(
+        `reject failed billingId=${billingId}: ${errorMessage(error)}`,
+        errorStack(error),
+      );
+
+      throw error;
+    }
   }
 }
 

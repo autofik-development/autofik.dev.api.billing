@@ -23,6 +23,7 @@ import {
 } from '../entities/subscriptionEvent';
 import { BillingStatus, UserRole } from '../enum';
 import { BillingRepository } from '../repository/billing';
+import { assertObjectId } from '../utils/mongoUtils';
 import { RabbitMQService } from '../utils/rabbitmqUtils';
 import { RedisService } from '../utils/redisUtils';
 import { MedusaPlanService } from './medusaPlan';
@@ -382,6 +383,8 @@ export class BillingService implements OnModuleInit, OnModuleDestroy {
   }
 
   private async getPendingRequest(billingId: string): Promise<Billing> {
+    assertObjectId(billingId, 'billingId');
+
     const billing = await this.billingRepository.findById(billingId);
     if (!billing) {
       throw new NotFoundException(`Billing ${billingId} not found`);
@@ -498,6 +501,8 @@ export class BillingService implements OnModuleInit, OnModuleDestroy {
   }
 
   async findById(id: string): Promise<Billing> {
+    assertObjectId(id, 'billingId');
+
     const cacheKey = this.cacheKey(id);
     const cached = await this.redisService.get<Billing>(cacheKey);
     if (cached) {
@@ -522,6 +527,8 @@ export class BillingService implements OnModuleInit, OnModuleDestroy {
   }
 
   async updateStatus(id: string, status: BillingStatus): Promise<Billing> {
+    assertObjectId(id, 'billingId');
+
     const billing = await this.billingRepository.updateStatus(id, status);
     if (!billing) {
       throw new NotFoundException(`Billing ${id} not found`);
