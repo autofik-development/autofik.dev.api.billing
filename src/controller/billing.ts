@@ -2,7 +2,6 @@ import {
   Body,
   Controller,
   Get,
-  Headers,
   Logger,
   Param,
   Patch,
@@ -20,23 +19,26 @@ import {
   ApiTags,
 } from '@nestjs/swagger';
 import type { CreateBillingInput } from '../entities/billing';
-import type { BillingStatus, UserRole } from '../enum';
+import type { BillingStatus } from '../enum';
 import { BillingService } from '../service/billing';
+import { AuthUser } from '../graphql/context/authUserContext';
+import type { CurrentUser } from '../graphql/context/microserviceTokenSdk';
 import { errorMessage, errorStack } from '../utils/errorUtils';
 import { successResponse } from '../utils/responseUtils';
 
-const DEFAULT_TEMP_USER_ID = '00000000-0000-4000-8000-000000000001';
 const DEFAULT_TEMP_ADMIN_ID = '00000000-0000-4000-8000-000000000999';
 
-const USER_ID_HEADER = {
-  name: 'x-user-id',
-  required: false,
-  description: `Caller's user id (defaults to a temp id if omitted)`,
+const AUTHORIZATION_HEADER = {
+  name: 'authorization',
+  required: true,
+  description:
+    "Bearer access token. The caller's userId/role are resolved from the gateway's user-context header and cannot be supplied directly.",
 };
-const USER_ROLE_HEADER = {
-  name: 'x-user-role',
-  required: false,
-  description: "Caller's role (e.g. GARAGE | MECHANIC | CUSTOM)",
+const USER_CONTEXT_HEADER = {
+  name: 'user-context',
+  required: true,
+  description:
+    'Dev-only: JSON the gateway would normally set, e.g. {"user":{"uuid":"00000000-0000-4000-8000-000000000001","role":"GARAGE","otpVerify":true,"profileVerify":true,"isLogout":false}}',
 };
 
 /** Wraps a data schema in the `successResponse` envelope. */
@@ -260,24 +262,23 @@ export class BillingController {
     summary: 'Get the current plan snapshot for a subscription',
   })
   @ApiParam({ name: 'subscriptionId' })
-  @ApiHeader(USER_ID_HEADER)
+  @ApiHeader(AUTHORIZATION_HEADER)
+  @ApiHeader(USER_CONTEXT_HEADER)
   @ApiOkResponse({
     description: 'Current plan snapshot',
     schema: SUBSCRIPTION_SUMMARY_SCHEMA,
   })
   async currentSubscription(
+    @AuthUser() user: CurrentUser,
     @Param('subscriptionId') subscriptionId: string,
-    @Headers('x-user-id') userId?: string,
   ) {
-    const resolvedUserId = userId ?? DEFAULT_TEMP_USER_ID;
-
     this.logger.log(
-      `currentSubscription start subscriptionId=${subscriptionId} userId=${resolvedUserId}`,
+      `currentSubscription start subscriptionId=${subscriptionId} userId=${user.id}`,
     );
 
     try {
       const summary = await this.billingService.getCurrentSubscription(
-        resolvedUserId,
+        user.id,
         subscriptionId,
       );
 
@@ -292,7 +293,7 @@ export class BillingController {
       );
     } catch (error) {
       this.logger.error(
-        `currentSubscription failed subscriptionId=${subscriptionId} userId=${resolvedUserId}: ${errorMessage(error)}`,
+        `currentSubscription failed subscriptionId=${subscriptionId} userId=${user.id}: ${errorMessage(error)}`,
         errorStack(error),
       );
 
@@ -305,25 +306,24 @@ export class BillingController {
     summary: 'Request a renewal for an active subscription',
   })
   @ApiParam({ name: 'subscriptionId' })
-  @ApiHeader(USER_ID_HEADER)
+  @ApiHeader(AUTHORIZATION_HEADER)
+  @ApiHeader(USER_CONTEXT_HEADER)
   @ApiCreatedResponse({
     description:
       'Pending renewal request, with token breakdown and KHQR details',
     schema: BILLING_REQUEST_RESULT_SCHEMA,
   })
   async renew(
+    @AuthUser() user: CurrentUser,
     @Param('subscriptionId') subscriptionId: string,
-    @Headers('x-user-id') userId?: string,
   ) {
-    const resolvedUserId = userId ?? DEFAULT_TEMP_USER_ID;
-
     this.logger.log(
-      `renew start subscriptionId=${subscriptionId} userId=${resolvedUserId}`,
+      `renew start subscriptionId=${subscriptionId} userId=${user.id}`,
     );
 
     try {
       const result = await this.billingService.requestRenewal(
-        resolvedUserId,
+        user.id,
         subscriptionId,
       );
 
@@ -336,7 +336,7 @@ export class BillingController {
       );
     } catch (error) {
       this.logger.error(
-        `renew failed subscriptionId=${subscriptionId} userId=${resolvedUserId}: ${errorMessage(error)}`,
+        `renew failed subscriptionId=${subscriptionId} userId=${user.id}: ${errorMessage(error)}`,
         errorStack(error),
       );
 
@@ -349,8 +349,8 @@ export class BillingController {
     summary: 'Request a plan change for an active subscription',
   })
   @ApiParam({ name: 'subscriptionId' })
-  @ApiHeader(USER_ID_HEADER)
-  @ApiHeader(USER_ROLE_HEADER)
+  @ApiHeader(AUTHORIZATION_HEADER)
+  @ApiHeader(USER_CONTEXT_HEADER)
   @ApiBody({
     schema: {
       type: 'object',
@@ -364,21 +364,18 @@ export class BillingController {
     schema: BILLING_REQUEST_RESULT_SCHEMA,
   })
   async changePlan(
+    @AuthUser() user: CurrentUser,
     @Param('subscriptionId') subscriptionId: string,
     @Body('planId') planId: string,
-    @Headers('x-user-id') userId?: string,
-    @Headers('x-user-role') userRole?: string,
   ) {
-    const resolvedUserId = userId ?? DEFAULT_TEMP_USER_ID;
-
     this.logger.log(
-      `changePlan start subscriptionId=${subscriptionId} planId=${planId} userId=${resolvedUserId}`,
+      `changePlan start subscriptionId=${subscriptionId} planId=${planId} userId=${user.id}`,
     );
 
     try {
       const result = await this.billingService.requestPlanChange(
-        resolvedUserId,
-        toUserRole(userRole),
+        user.id,
+        user.role,
         subscriptionId,
         planId,
       );
@@ -392,7 +389,7 @@ export class BillingController {
       );
     } catch (error) {
       this.logger.error(
-        `changePlan failed subscriptionId=${subscriptionId} planId=${planId} userId=${resolvedUserId}: ${errorMessage(error)}`,
+        `changePlan failed subscriptionId=${subscriptionId} planId=${planId} userId=${user.id}: ${errorMessage(error)}`,
         errorStack(error),
       );
 
@@ -491,10 +488,4 @@ export class AdminBillingController {
       throw error;
     }
   }
-}
-
-function toUserRole(value?: string): UserRole | undefined {
-  const normalized = value?.trim().toUpperCase();
-
-  return normalized || undefined;
 }
