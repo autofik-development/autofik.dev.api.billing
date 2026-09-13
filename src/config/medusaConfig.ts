@@ -8,5 +8,5 @@ export const medusaConfig = (): MedusaConfig => ({
     /\/+$/,
     '',
   ),
-  publishableKey: process.env.MEDUSA_PUBLISHABLE_KEY ?? '',
+  publishableKey: process.env.MEDUSA_PUBLISHABLE_API_KEY ?? '',
 });
