@@ -20,6 +20,7 @@ import { BillingRepository, PaymentRepository } from './repository';
 import { BillingService, MedusaPlanService, PaymentService } from './service';
 import { RabbitMQModule } from './utils/rabbitmq.module';
 import { RedisModule } from './utils/redis.module';
+import { NotificationModule } from './utils/notification.module';
 import { S3Service } from './utils/s3Utils';
 
 @Module({
@@ -28,6 +29,7 @@ import { S3Service } from './utils/s3Utils';
     TypeOrmModule.forFeature([BillingEntity, PaymentTransactionEntity]),
     RedisModule,
     RabbitMQModule,
+    NotificationModule,
   ],
   controllers: [
     BillingController,
@@ -48,12 +50,12 @@ import { S3Service } from './utils/s3Utils';
 })
 export class AppModule implements NestModule {
   configure(consumer: MiddlewareConsumer): void {
-    // Only BillingController's currentSubscription/renew/change-plan routes
-    // resolve a caller identity, so those are the only ones gated here -
-    // BillingController's create/findAll/findOne/updateStatus routes have no
-    // caller-identity concept, AdminBillingController is admin-only, and
-    // BillingPaymentController still takes a client-supplied x-user-id, so
-    // all of those stay untouched for now.
+    // BillingController's currentSubscription/renew/change-plan/cancel/me/
+    // findOne routes resolve a caller identity, so those are the only ones
+    // gated here - BillingController's create/findAll/updateStatus routes
+    // have no caller-identity concept, AdminBillingController is admin-only,
+    // and BillingPaymentController still takes a client-supplied x-user-id,
+    // so all of those stay untouched for now.
     consumer.apply(AuthMiddleware).forRoutes(
       {
         path: 'billings/subscriptions/:subscriptionId/current',
@@ -66,6 +68,18 @@ export class AppModule implements NestModule {
       {
         path: 'billings/subscriptions/:subscriptionId/change-plan',
         method: RequestMethod.POST,
+      },
+      {
+        path: 'billings/subscriptions/:subscriptionId/cancel',
+        method: RequestMethod.POST,
+      },
+      {
+        path: 'billings/me',
+        method: RequestMethod.GET,
+      },
+      {
+        path: 'billings/:billingId',
+        method: RequestMethod.GET,
       },
     );
   }

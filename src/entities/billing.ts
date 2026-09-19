@@ -74,6 +74,12 @@ export class BillingEntity {
   @Column({ nullable: true })
   rejectionReason?: string;
 
+  @Column({ nullable: true })
+  cancelledAt?: Date;
+
+  @Column({ nullable: true })
+  cancellationReason?: string;
+
   @CreateDateColumn()
   createdAt!: Date;
 
@@ -100,6 +106,8 @@ export interface Billing {
   sourceEventId?: string;
   billingState?: BillingRequestType;
   rejectionReason?: string;
+  cancelledAt?: string;
+  cancellationReason?: string;
   createdAt: string;
   updatedAt: string;
 }

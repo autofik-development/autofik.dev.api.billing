@@ -26,6 +26,7 @@ import { BillingRepository } from '../repository/billing';
 import { assertObjectId } from '../utils/mongoUtils';
 import { RabbitMQService } from '../utils/rabbitmqUtils';
 import { RedisService } from '../utils/redisUtils';
+import { OneSignalService } from '../utils/oneSignalUtils';
 import { MedusaPlanService } from './medusaPlan';
 import { PaymentService } from './payment';
 
@@ -48,6 +49,7 @@ export class BillingService implements OnModuleInit, OnModuleDestroy {
     private readonly rabbitMQService: RabbitMQService,
     private readonly medusaPlanService: MedusaPlanService,
     private readonly paymentService: PaymentService,
+    private readonly oneSignalService: OneSignalService,
   ) {}
 
   async onModuleInit(): Promise<void> {
@@ -269,7 +271,6 @@ export class BillingService implements OnModuleInit, OnModuleDestroy {
     return this.toRequestResult(billing, snapshot, plan);
   }
 
-
   private toRequestResult(
     billing: Billing,
     snapshot: Billing,
@@ -325,6 +326,21 @@ export class BillingService implements OnModuleInit, OnModuleDestroy {
 
     await this.redisService.del(this.cacheKey(billingId));
     this.publishRequestApproved(updated, payment, adminId, now);
+    void this.oneSignalService.notify({
+      externalUserId: updated.userId,
+      heading: 'Payment approved',
+      content: `Your payment has already been approved by admin. Your ${updated.tier ?? 'plan'} ${
+        updated.billingState === 'RENEWAL' ? 'renewal' : 'plan change'
+      } is now active.`,
+      data: {
+        type: 'billing_request',
+        status: 'APPROVED',
+        billingId: updated.id,
+        billingState: updated.billingState,
+        tier: updated.tier,
+      },
+    });
+
     return updated;
   }
 
@@ -344,6 +360,42 @@ export class BillingService implements OnModuleInit, OnModuleDestroy {
     }
 
     await this.redisService.del(this.cacheKey(billingId));
+    void this.oneSignalService.notify({
+      externalUserId: updated.userId,
+      heading: 'Billing request rejected',
+      content: `Your ${updated.tier ?? 'plan'} request was rejected: ${reason}.`,
+      data: {
+        type: 'billing_request',
+        status: 'REJECTED',
+        billingId: updated.id,
+        billingState: updated.billingState,
+        reason,
+      },
+    });
+
+    return updated;
+  }
+
+  async cancelSubscription(
+    userId: string,
+    subscriptionId: string,
+    reason: string,
+  ): Promise<Billing> {
+    const snapshot = await this.getActiveSnapshot(userId, subscriptionId);
+
+    if (snapshot.cancelledAt) {
+      throw new BadRequestException('Subscription is already cancelled');
+    }
+
+    const updated = await this.billingRepository.cancel(snapshot.id, reason);
+    if (!updated) {
+      throw new NotFoundException(
+        `Billing ${snapshot.id} was removed while the cancellation was being saved`,
+      );
+    }
+
+    await this.redisService.del(this.cacheKey(snapshot.id));
+    this.publishExpired(updated, new Date(updated.cancelledAt));
     return updated;
   }
 
@@ -500,18 +552,25 @@ export class BillingService implements OnModuleInit, OnModuleDestroy {
     return expAt;
   }
 
-  async findById(id: string): Promise<Billing> {
+  async findById(userId: string, id: string): Promise<Billing> {
     assertObjectId(id, 'billingId');
 
     const cacheKey = this.cacheKey(id);
     const cached = await this.redisService.get<Billing>(cacheKey);
     if (cached) {
+      if (cached.userId !== userId) {
+        throw new ForbiddenException('Billing belongs to another user');
+      }
       return cached;
     }
 
     const billing = await this.billingRepository.findById(id);
     if (!billing) {
       throw new NotFoundException(`Billing ${id} not found`);
+    }
+
+    if (billing.userId !== userId) {
+      throw new ForbiddenException('Billing belongs to another user');
     }
 
     await this.redisService.set(cacheKey, billing, CACHE_TTL_SECONDS);
