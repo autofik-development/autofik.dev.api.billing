@@ -188,14 +188,48 @@ export class BillingController {
     }
   }
 
-  @Get(':billingId')
-  @ApiOperation({ summary: 'Get a billing by id' })
-  @ApiParam({ name: 'billingId' })
-  async findOne(@Param('billingId') billingId: string) {
-    this.logger.log(`findOne start billingId=${billingId}`);
+  @Get('me')
+  @ApiOperation({ summary: `Get the caller's own billing history` })
+  @ApiHeader(AUTHORIZATION_HEADER)
+  @ApiHeader(USER_CONTEXT_HEADER)
+  async findMine(@AuthUser() user: CurrentUser) {
+    this.logger.log(`findMine start userId=${user.id}`);
 
     try {
-      const billing = await this.billingService.findById(billingId);
+      const billings = await this.billingService.listByUser(user.id);
+
+      this.logger.log(
+        `findMine success userId=${user.id} count=${billings.length}`,
+      );
+
+      return successResponse(
+        billings,
+        'Billing history retrieved successfully',
+        'BILLING_HISTORY_SUCCESS',
+      );
+    } catch (error) {
+      this.logger.error(
+        `findMine failed userId=${user.id}: ${errorMessage(error)}`,
+        errorStack(error),
+      );
+
+      throw error;
+    }
+  }
+
+  @Get(':billingId')
+  @ApiOperation({ summary: 'Get a billing by id (caller must own it)' })
+  @ApiParam({ name: 'billingId' })
+  @ApiHeader(AUTHORIZATION_HEADER)
+  @ApiHeader(USER_CONTEXT_HEADER)
+  async findOne(
+    @AuthUser() user: CurrentUser,
+    @Param('billingId') billingId: string,
+  ) {
+    this.logger.log(`findOne start billingId=${billingId} userId=${user.id}`);
+
+    try {
+      const billing = await this.billingService.findById(user.id, billingId);
 
       this.logger.log(`findOne success billingId=${billingId}`);
 
@@ -206,7 +240,7 @@ export class BillingController {
       );
     } catch (error) {
       this.logger.error(
-        `findOne failed billingId=${billingId}: ${errorMessage(error)}`,
+        `findOne failed billingId=${billingId} userId=${user.id}: ${errorMessage(error)}`,
         errorStack(error),
       );
 
@@ -390,6 +424,54 @@ export class BillingController {
     } catch (error) {
       this.logger.error(
         `changePlan failed subscriptionId=${subscriptionId} planId=${planId} userId=${user.id}: ${errorMessage(error)}`,
+        errorStack(error),
+      );
+
+      throw error;
+    }
+  }
+
+  @Post('subscriptions/:subscriptionId/cancel')
+  @ApiOperation({
+    summary:
+      'Cancel an active subscription immediately - access ends now, plan is marked expired',
+  })
+  @ApiParam({ name: 'subscriptionId' })
+  @ApiHeader(AUTHORIZATION_HEADER)
+  @ApiHeader(USER_CONTEXT_HEADER)
+  @ApiBody({
+    schema: {
+      type: 'object',
+      required: ['reason'],
+      properties: { reason: { type: 'string' } },
+    },
+  })
+  async cancel(
+    @AuthUser() user: CurrentUser,
+    @Param('subscriptionId') subscriptionId: string,
+    @Body('reason') reason: string,
+  ) {
+    this.logger.log(
+      `cancel start subscriptionId=${subscriptionId} userId=${user.id}`,
+    );
+
+    try {
+      const billing = await this.billingService.cancelSubscription(
+        user.id,
+        subscriptionId,
+        reason,
+      );
+
+      this.logger.log(`cancel success subscriptionId=${subscriptionId}`);
+
+      return successResponse(
+        billing,
+        'Subscription cancelled successfully',
+        'BILLING_CANCEL_SUCCESS',
+      );
+    } catch (error) {
+      this.logger.error(
+        `cancel failed subscriptionId=${subscriptionId} userId=${user.id}: ${errorMessage(error)}`,
         errorStack(error),
       );
 

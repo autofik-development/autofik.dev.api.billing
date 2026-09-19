@@ -186,6 +186,23 @@ export class BillingRepository {
     return this.toBilling(saved);
   }
 
+  async cancel(id: string, reason: string): Promise<Billing | undefined> {
+    const billing = await this.billingRepository.findOneBy(this.byObjectId(id));
+
+    if (!billing) {
+      return undefined;
+    }
+
+    const updated = this.billingRepository.merge(billing, {
+      status: 'EXPIRED',
+      cancelledAt: new Date(),
+      cancellationReason: reason,
+    });
+
+    const saved = await this.billingRepository.save(updated);
+    return this.toBilling(saved);
+  }
+
   async findById(id: string): Promise<Billing | undefined> {
     const billing = await this.billingRepository.findOneBy(this.byObjectId(id));
 
@@ -255,6 +272,8 @@ export class BillingRepository {
       sourceEventId: billing.sourceEventId,
       billingState: billing.billingState,
       rejectionReason: billing.rejectionReason,
+      cancelledAt: this.toOptionalISOString(billing.cancelledAt),
+      cancellationReason: billing.cancellationReason,
       createdAt: billing.createdAt.toISOString(),
       updatedAt: billing.updatedAt.toISOString(),
     };
