@@ -3,11 +3,12 @@ import type { Request } from 'express';
 export interface UserContext {
   user?: {
     uuid?: string;
+    userId?: string;
     role?: string;
     deviceId?: string;
     otpVerify?: boolean;
     profileVerify?: boolean;
-    tokenStatus?: string;
+    TokenStatus?: string;
     isLogout?: boolean;
   };
 }

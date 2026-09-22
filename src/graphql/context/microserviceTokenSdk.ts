@@ -11,6 +11,7 @@ const INVALID_TOKEN_STATUSES = ['unauth', 'expired', 'failed'];
 
 export interface CurrentUser {
   id: string;
+  userId?: string;
   role?: UserRole;
 }
 
@@ -35,7 +36,7 @@ export class MicroserviceTokenSdk {
 
     if (
       user.isLogout ||
-      INVALID_TOKEN_STATUSES.includes((user.tokenStatus || '').toLowerCase())
+      INVALID_TOKEN_STATUSES.includes((user.TokenStatus || '').toLowerCase())
     ) {
       throw new UnauthorizedException('Access token is no longer valid');
     }
@@ -46,6 +47,7 @@ export class MicroserviceTokenSdk {
 
     return {
       id: user.uuid,
+      userId: user.userId,
       role: this.toUserRole(user.role),
     };
   }

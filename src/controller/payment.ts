@@ -1,7 +1,6 @@
 import {
   Body,
   Controller,
-  Headers,
   Logger,
   Param,
   Post,
@@ -19,16 +18,23 @@ import {
 } from '@nestjs/swagger';
 import type { CreatePaymentInput } from '../entities/payment';
 import { PaymentService } from '../service/payment';
+import { AuthUser } from '../graphql/context/authUserContext';
+import type { CurrentUser } from '../graphql/context/microserviceTokenSdk';
 import { errorMessage, errorStack } from '../utils/errorUtils';
 import type { UploadableFile } from '../utils/s3Utils';
 import { successResponse } from '../utils/responseUtils';
 
-const DEFAULT_TEMP_USER_ID = '00000000-0000-4000-8000-000000000001';
-
-const USER_ID_HEADER = {
-  name: 'x-user-id',
-  required: false,
-  description: `Caller's user id (defaults to a temp id if omitted)`,
+const AUTHORIZATION_HEADER = {
+  name: 'authorization',
+  required: true,
+  description:
+    "Bearer access token. The caller's userId/role are resolved from the gateway's user-context header and cannot be supplied directly.",
+};
+const USER_CONTEXT_HEADER = {
+  name: 'user-context',
+  required: true,
+  description:
+    'Dev-only: JSON the gateway would normally set, e.g. {"user":{"uuid":"00000000-0000-4000-8000-000000000001","role":"GARAGE","otpVerify":true,"profileVerify":true,"isLogout":false}}',
 };
 
 @ApiTags('billings')
@@ -46,7 +52,8 @@ export class BillingPaymentController {
       'Submit payment evidence for a pending renewal/plan-change request',
   })
   @ApiParam({ name: 'billingId' })
-  @ApiHeader(USER_ID_HEADER)
+  @ApiHeader(AUTHORIZATION_HEADER)
+  @ApiHeader(USER_CONTEXT_HEADER)
   @ApiBody({
     description: 'Upload a payment receipt file and optional receipt metadata',
     required: true,
@@ -61,20 +68,18 @@ export class BillingPaymentController {
     },
   })
   async submitPayment(
+    @AuthUser() user: CurrentUser,
     @Param('billingId') billingId: string,
     @Body() body: Omit<CreatePaymentInput, 'billingId'>,
     @UploadedFile() receipt?: UploadableFile,
-    @Headers('x-user-id') userId?: string,
   ) {
-    const resolvedUserId = userId ?? DEFAULT_TEMP_USER_ID;
-
     this.logger.log(
-      `submitPayment start billingId=${billingId} userId=${resolvedUserId} hasReceiptFile=${Boolean(receipt)}`,
+      `submitPayment start billingId=${billingId} userId=${user.id} hasReceiptFile=${Boolean(receipt)}`,
     );
 
     try {
       const result = await this.paymentService.submitPayment(
-        resolvedUserId,
+        user.id,
         { billingId, ...body },
         receipt,
       );
@@ -88,7 +93,7 @@ export class BillingPaymentController {
       );
     } catch (error) {
       this.logger.error(
-        `submitPayment failed billingId=${billingId} userId=${resolvedUserId}: ${errorMessage(error)}`,
+        `submitPayment failed billingId=${billingId} userId=${user.id}: ${errorMessage(error)}`,
         errorStack(error),
       );
 
