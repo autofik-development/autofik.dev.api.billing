@@ -8,6 +8,7 @@ import type { UserRole } from '../../enum';
 import { buildAppHeaderContext } from './appHeaderContext';
 
 const INVALID_TOKEN_STATUSES = ['unauth', 'expired', 'failed'];
+const EXPECTED_SERVICE_CODE = process.env.SERVICE_CODE;
 
 export interface CurrentUser {
   id: string;
@@ -27,8 +28,15 @@ export interface CurrentUser {
 @Injectable()
 export class MicroserviceTokenSdk {
   resolveCurrentUser(req: Request): CurrentUser {
-    const { userContext } = buildAppHeaderContext(req);
+    const { userContext, serviceCode } = buildAppHeaderContext(req);
     const user = userContext?.user;
+
+    if (
+      EXPECTED_SERVICE_CODE &&
+      serviceCode?.trim().toLowerCase() !== EXPECTED_SERVICE_CODE.toLowerCase()
+    ) {
+      throw new ForbiddenException('Request is not scoped to this service');
+    }
 
     if (!user?.uuid) {
       throw new UnauthorizedException('Missing or invalid user context');
