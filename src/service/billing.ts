@@ -395,7 +395,15 @@ export class BillingService implements OnModuleInit, OnModuleDestroy {
     }
 
     await this.redisService.del(this.cacheKey(snapshot.id));
-    this.publishExpired(updated, new Date(updated.cancelledAt));
+
+    if (updated.cancelledAt) {
+      this.publishExpired(updated, new Date(updated.cancelledAt));
+    } else {
+      this.logger.warn(
+        `Skipping subscription.expired publish for billing ${updated.id}: missing cancelledAt`,
+      );
+    }
+
     return updated;
   }
 

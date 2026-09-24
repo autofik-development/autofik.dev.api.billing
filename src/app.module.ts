@@ -51,11 +51,11 @@ import { S3Service } from './utils/s3Utils';
 export class AppModule implements NestModule {
   configure(consumer: MiddlewareConsumer): void {
     // BillingController's currentSubscription/renew/change-plan/cancel/me/
-    // findOne routes resolve a caller identity, so those are the only ones
-    // gated here - BillingController's create/findAll/updateStatus routes
-    // have no caller-identity concept, AdminBillingController is admin-only,
-    // and BillingPaymentController still takes a client-supplied x-user-id,
-    // so all of those stay untouched for now.
+    // findOne routes and BillingPaymentController's submitPayment all resolve
+    // a caller identity, so those are the only ones gated here -
+    // BillingController's create/findAll/updateStatus routes have no
+    // caller-identity concept and AdminBillingController is admin-only, so
+    // both stay untouched.
     consumer.apply(AuthMiddleware).forRoutes(
       {
         path: 'billings/subscriptions/:subscriptionId/current',
@@ -80,6 +80,10 @@ export class AppModule implements NestModule {
       {
         path: 'billings/:billingId',
         method: RequestMethod.GET,
+      },
+      {
+        path: 'billings/:billingId/payment',
+        method: RequestMethod.POST,
       },
     );
   }
