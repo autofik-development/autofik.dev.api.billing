@@ -1,4 +1,7 @@
-import 'dotenv/config';
+// Tracing must be initialized before any other module (@nestjs/core,
+// express, mongodb, etc.) is imported so OpenTelemetry can patch them on
+// first require. It loads dotenv itself.
+import './tracing';
 import { Logger } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
