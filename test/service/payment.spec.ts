@@ -131,8 +131,8 @@ describe('PaymentService', () => {
       const file: UploadableFile = {
         originalname: 'receipt.png',
         mimetype: 'image/png',
-        buffer: Buffer.from('fake'),
-        size: 4,
+        buffer: Buffer.from('89504e470d0a1a0a', 'hex'),
+        size: 8,
       };
 
       const result = await service.submitPayment(
@@ -167,8 +167,8 @@ describe('PaymentService', () => {
       const file: UploadableFile = {
         originalname: 'receipt.png',
         mimetype: 'image/png',
-        buffer: Buffer.from('fake'),
-        size: 4,
+        buffer: Buffer.from('89504e470d0a1a0a', 'hex'),
+        size: 8,
       };
 
       await expect(

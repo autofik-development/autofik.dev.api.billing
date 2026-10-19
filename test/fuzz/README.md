@@ -30,6 +30,7 @@ counterexample (for state-machine tests, also the operation sequence and a dump 
 | `cache.fuzz.spec.ts` | corrupt / stale cache entries, Redis outage, invalidation for every id spelling |
 | `idempotency.fuzz.spec.ts` | sequential replays and **concurrent** duplicates (seeded interleavings) |
 | `response-contract.fuzz.spec.ts` | envelope + no-5xx across every route, prototype pollution, odd content types |
+| `receipt.fuzz.spec.ts` | receipt upload validation: real phone/app files (Android JPEG, iPhone HEIC, screenshots, PDF) accepted whatever type/filename they declare; disguised HTML/PHP/exe/video, empty, oversized refused |
 | `regressions.fuzz.spec.ts` | one focused test per defect below, with what used to happen |
 | `support/` | `arbitraries.ts` (generators), `fakes.ts`, `harness.ts` (service graph, HTTP app, invariants), `fuzzConfig.ts` |
 
@@ -47,6 +48,7 @@ counterexample (for state-machine tests, also the operation sequence and a dump 
 | 8 | `user-context` with wrong-typed fields (`TokenStatus: 1`, `role: []`) → TypeError → 500; non-string / blank `uuid` accepted as a caller id | type-checked in `MicroserviceTokenSdk` |
 | 9 | Medusa: `null`/odd bodies → TypeError 500; negative / NaN price or negative token credit copied into billing rows; no timeout (a stalled Medusa hung the request forever); non-string currency crashed | structure checks, `assertUsablePlan` (503), `MEDUSA_TIMEOUT_MS` (default 10 s) |
 | 10 | `reject`/`cancel` accepted a missing reason (push said "rejected: undefined"); `adminId` of any type was published as `approvedBy`; `PATCH …/status` wrote any string; repeated `?userId=` was forwarded to the query | validated (400) |
+| 12 | Receipt uploads had no size or type limit (any file, any size, buffered in memory) | `src/utils/receiptValidation.ts`: content-sniffed JPEG / PNG / WebP / HEIC-HEIF / PDF, 15 MB cap (multer cuts off oversize with 413), stored under the detected type + extension. The declared MIME type and filename are ignored on purpose, because phones send `application/octet-stream`, `image/jpg`, or a HEIC labelled as JPEG |
 | 11 | S3 receipt key kept the whole client-chosen extension (thousands of chars) | only `.[a-z0-9]{1,16}` is kept |
 
 New 400 messages: `userId is required`, `amount must be a non-negative number`, `currency is required`,
@@ -69,7 +71,7 @@ New 400 messages: `userId is required`, `amount must be a non-negative number`, 
   billing, including a reused `transactionHash`. No rule says otherwise, so it is left alone.
 * The duplicate-event guard is `(subscriptionId, billingPeriod)`, not `sourceEventId`: a second *different* approval for the
   same subscription in the same calendar month is treated as a duplicate.
-* No receipt size/MIME limits (multer memory storage); no DB-write/event-publish atomicity (no outbox): a broker failure after
+* No DB-write/event-publish atomicity (no outbox): a broker failure after
   commit still returns 500 with the row saved.
 * Brief vs. code: `GET /billings/:billingId/payment` does not exist (only `POST`); `subscriptionId` is a free string and is
   not ObjectId-validated, only `billingId` is.

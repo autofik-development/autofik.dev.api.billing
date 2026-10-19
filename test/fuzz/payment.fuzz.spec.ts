@@ -23,6 +23,7 @@ import {
   validGatewayUser,
   World,
 } from './support/harness';
+import { receiptBytes } from './support/receipts';
 import { S3Service } from '../../src/utils/s3Utils';
 
 silenceLogs();
@@ -174,7 +175,7 @@ describe('fuzz: payment evidence (POST /billings/:billingId/payment)', () => {
           const req = http(app)
             .post(`/billings/${billingId}/payment`)
             .set(ownerHeaders());
-          req.attach(fieldName, Buffer.alloc(size, 0x41), {
+          req.attach(fieldName, receiptBytes('png', size), {
             filename,
             contentType: mimetype || undefined,
           });
@@ -215,7 +216,7 @@ describe('fuzz: payment evidence (POST /billings/:billingId/payment)', () => {
           .post(`/billings/${billingId}/payment`)
           .set(strangerHeaders());
         req.field('transactionHash', String(transactionHash ?? 'abc'));
-        req.attach('receipt', Buffer.from('x'), {
+        req.attach('receipt', receiptBytes('png'), {
           filename: 'r.png',
           contentType: 'image/png',
         });
@@ -244,7 +245,7 @@ describe('fuzz: payment evidence (POST /billings/:billingId/payment)', () => {
             .post(`/billings/${billingId}/payment`)
             .set(ownerHeaders())
             .field('transactionHash', 'abc')
-            .attach('receipt', Buffer.from('x'), {
+            .attach('receipt', receiptBytes('png'), {
               filename: 'r.png',
               contentType: 'image/png',
             });
@@ -270,7 +271,7 @@ describe('fuzz: payment evidence (POST /billings/:billingId/payment)', () => {
     const res = await http(app)
       .post(`/billings/${billingId}/payment`)
       .set(ownerHeaders())
-      .attach('receipt', Buffer.from('x'), {
+      .attach('receipt', receiptBytes('png'), {
         filename: 'r.png',
         contentType: 'image/png',
       });

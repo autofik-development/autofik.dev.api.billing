@@ -21,6 +21,7 @@ import {
   tokenChainViolations,
   World,
 } from './support/harness';
+import { receiptBytes } from './support/receipts';
 
 silenceLogs();
 
@@ -288,7 +289,7 @@ async function applyOperation(
             ? {
                 originalname: 'r.png',
                 mimetype: 'image/png',
-                buffer: Buffer.from('x'),
+                buffer: receiptBytes('png'),
                 size: 1,
               }
             : undefined,
