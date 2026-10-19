@@ -23,6 +23,14 @@ import {
 } from '../entities/subscriptionEvent';
 import { BillingStatus, UserRole } from '../enum';
 import { BillingRepository } from '../repository/billing';
+import {
+  assertBillingStatus,
+  assertReason,
+  assertValidApprovalEvent,
+  assertValidCreateBillingInput,
+} from '../utils/inputValidation';
+import { KeyedMutex } from '../utils/keyedMutex';
+import { errorMessage } from '../utils/errorUtils';
 import { assertObjectId } from '../utils/mongoUtils';
 import { RabbitMQService } from '../utils/rabbitmqUtils';
 import { RedisService } from '../utils/redisUtils';
@@ -42,6 +50,9 @@ const EXPIRY_CHECK_INTERVAL_MS = Number(
 export class BillingService implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(BillingService.name);
   private intervalId?: NodeJS.Timeout;
+  private expiryCheckRunning = false;
+  // Serialises the read-check-write flows (see KeyedMutex for its scope).
+  private readonly locks = new KeyedMutex();
 
   constructor(
     private readonly billingRepository: BillingRepository,
@@ -69,13 +80,21 @@ export class BillingService implements OnModuleInit, OnModuleDestroy {
   }
 
   async create(input: CreateBillingInput): Promise<Billing> {
+    assertValidCreateBillingInput(input);
+
     const billing = await this.billingRepository.create(input);
     this.rabbitMQService.publish('billing.created', billing);
     return billing;
   }
 
   async recordFromApproval(event: SubscriptionApprovedEvent): Promise<void> {
-    await this.recordPaidFromEvent(event);
+    assertValidApprovalEvent(event);
+
+    // createIfNotExists is look-up-then-insert; concurrent deliveries of the
+    // same event would otherwise both pass the look-up.
+    await this.locks.run(`subscription:${event.subscriptionId}`, () =>
+      this.recordPaidFromEvent(event),
+    );
   }
 
   private async recordPaidFromEvent(
@@ -115,18 +134,29 @@ export class BillingService implements OnModuleInit, OnModuleDestroy {
   }
 
   private async checkExpirations(): Promise<void> {
-    const subscriptionIds =
-      await this.billingRepository.findActiveSubscriptionIds();
-    const now = new Date();
+    // setInterval does not wait for the previous run; overlapping runs would
+    // each expire and publish the same subscription.
+    if (this.expiryCheckRunning) {
+      return;
+    }
 
-    for (const subscriptionId of subscriptionIds) {
-      try {
-        await this.expireIfPastDue(subscriptionId, now);
-      } catch (error) {
-        this.logger.error(
-          `Failed to check expiration for subscription ${subscriptionId}: ${error instanceof Error ? error.message : error}`,
-        );
+    this.expiryCheckRunning = true;
+    try {
+      const subscriptionIds =
+        await this.billingRepository.findActiveSubscriptionIds();
+      const now = new Date();
+
+      for (const subscriptionId of subscriptionIds) {
+        try {
+          await this.expireIfPastDue(subscriptionId, now);
+        } catch (error) {
+          this.logger.error(
+            `Failed to check expiration for subscription ${subscriptionId}: ${error instanceof Error ? error.message : error}`,
+          );
+        }
       }
+    } finally {
+      this.expiryCheckRunning = false;
     }
   }
 
@@ -147,12 +177,24 @@ export class BillingService implements OnModuleInit, OnModuleDestroy {
       return;
     }
 
+    // An approved renewal/plan change leaves the previous PAID row behind. Once
+    // the current snapshot (latest PAID/EXPIRED row) has expired or been
+    // cancelled, that older PAID row is superseded and must not be expired a
+    // second time, or the expiry event would be published twice.
+    const snapshot = await this.billingRepository.findLatestBySubscriptionId(
+      subscriptionId,
+      ACTIVE_SNAPSHOT_STATUSES,
+    );
+    if (snapshot && snapshot.id !== latest.id) {
+      return;
+    }
+
     const expired = await this.billingRepository.markExpired(latest.id);
     if (!expired) {
       return;
     }
 
-    await this.redisService.del(this.cacheKey(expired.id));
+    await this.evictCache(expired.id);
     this.publishExpired(expired, now);
   }
 
@@ -196,6 +238,16 @@ export class BillingService implements OnModuleInit, OnModuleDestroy {
     userId: string,
     subscriptionId: string,
   ): Promise<BillingRequestResult> {
+    // check-no-pending-request-then-create must not interleave per subscription
+    return this.locks.run(`subscription:${subscriptionId}`, () =>
+      this.createRenewalRequest(userId, subscriptionId),
+    );
+  }
+
+  private async createRenewalRequest(
+    userId: string,
+    subscriptionId: string,
+  ): Promise<BillingRequestResult> {
     const snapshot = await this.getActiveSnapshot(userId, subscriptionId);
     await this.assertNoPendingRequest(subscriptionId);
 
@@ -230,6 +282,17 @@ export class BillingService implements OnModuleInit, OnModuleDestroy {
   }
 
   async requestPlanChange(
+    userId: string,
+    userRole: UserRole | undefined,
+    subscriptionId: string,
+    planId: string,
+  ): Promise<BillingRequestResult> {
+    return this.locks.run(`subscription:${subscriptionId}`, () =>
+      this.createPlanChangeRequest(userId, userRole, subscriptionId, planId),
+    );
+  }
+
+  private async createPlanChangeRequest(
     userId: string,
     userRole: UserRole | undefined,
     subscriptionId: string,
@@ -294,6 +357,18 @@ export class BillingService implements OnModuleInit, OnModuleDestroy {
   }
 
   async approveRequest(billingId: string, adminId: string): Promise<Billing> {
+    assertObjectId(billingId, 'billingId');
+
+    // pending-check -> credit tokens -> mark PAID must run once per billing
+    return this.locks.run(this.billingLockKey(billingId), () =>
+      this.approvePendingRequest(billingId, adminId),
+    );
+  }
+
+  private async approvePendingRequest(
+    billingId: string,
+    adminId: string,
+  ): Promise<Billing> {
     const pending = await this.getPendingRequest(billingId);
 
     const payment = await this.paymentService.findLatestForBilling(billingId);
@@ -324,7 +399,7 @@ export class BillingService implements OnModuleInit, OnModuleDestroy {
       );
     }
 
-    await this.redisService.del(this.cacheKey(billingId));
+    await this.evictCache(billingId);
     this.publishRequestApproved(updated, payment, adminId, now);
     void this.oneSignalService.notify({
       externalUserId: updated.userId,
@@ -345,6 +420,18 @@ export class BillingService implements OnModuleInit, OnModuleDestroy {
   }
 
   async rejectRequest(billingId: string, reason: string): Promise<Billing> {
+    assertObjectId(billingId, 'billingId');
+    assertReason(reason);
+
+    return this.locks.run(this.billingLockKey(billingId), () =>
+      this.rejectPendingRequest(billingId, reason),
+    );
+  }
+
+  private async rejectPendingRequest(
+    billingId: string,
+    reason: string,
+  ): Promise<Billing> {
     await this.getPendingRequest(billingId);
 
     const payment = await this.paymentService.findLatestForBilling(billingId);
@@ -359,7 +446,7 @@ export class BillingService implements OnModuleInit, OnModuleDestroy {
       );
     }
 
-    await this.redisService.del(this.cacheKey(billingId));
+    await this.evictCache(billingId);
     void this.oneSignalService.notify({
       externalUserId: updated.userId,
       heading: 'Billing request rejected',
@@ -381,6 +468,18 @@ export class BillingService implements OnModuleInit, OnModuleDestroy {
     subscriptionId: string,
     reason: string,
   ): Promise<Billing> {
+    assertReason(reason);
+
+    return this.locks.run(`subscription:${subscriptionId}`, () =>
+      this.cancelActiveSubscription(userId, subscriptionId, reason),
+    );
+  }
+
+  private async cancelActiveSubscription(
+    userId: string,
+    subscriptionId: string,
+    reason: string,
+  ): Promise<Billing> {
     const snapshot = await this.getActiveSnapshot(userId, subscriptionId);
 
     if (snapshot.cancelledAt) {
@@ -394,7 +493,7 @@ export class BillingService implements OnModuleInit, OnModuleDestroy {
       );
     }
 
-    await this.redisService.del(this.cacheKey(snapshot.id));
+    await this.evictCache(snapshot.id);
 
     if (updated.cancelledAt) {
       this.publishExpired(updated, new Date(updated.cancelledAt));
@@ -564,7 +663,7 @@ export class BillingService implements OnModuleInit, OnModuleDestroy {
     assertObjectId(id, 'billingId');
 
     const cacheKey = this.cacheKey(id);
-    const cached = await this.redisService.get<Billing>(cacheKey);
+    const cached = await this.readCache(cacheKey);
     if (cached) {
       if (cached.userId !== userId) {
         throw new ForbiddenException('Billing belongs to another user');
@@ -581,7 +680,7 @@ export class BillingService implements OnModuleInit, OnModuleDestroy {
       throw new ForbiddenException('Billing belongs to another user');
     }
 
-    await this.redisService.set(cacheKey, billing, CACHE_TTL_SECONDS);
+    await this.writeCache(cacheKey, billing);
     return billing;
   }
 
@@ -595,18 +694,68 @@ export class BillingService implements OnModuleInit, OnModuleDestroy {
 
   async updateStatus(id: string, status: BillingStatus): Promise<Billing> {
     assertObjectId(id, 'billingId');
+    assertBillingStatus(status);
 
     const billing = await this.billingRepository.updateStatus(id, status);
     if (!billing) {
       throw new NotFoundException(`Billing ${id} not found`);
     }
 
-    await this.redisService.del(this.cacheKey(id));
+    await this.evictCache(id);
     this.rabbitMQService.publish('billing.status_changed', billing);
     return billing;
   }
 
+  // ObjectIds are valid in either hex case, so the key is normalised: otherwise
+  // an uppercase id would write/evict a different entry than the lowercase one.
   private cacheKey(id: string): string {
-    return `billing:${id}`;
+    return `billing:${id.toLowerCase()}`;
+  }
+
+  private billingLockKey(id: string): string {
+    return `billing:${id.toLowerCase()}`;
+  }
+
+  // The cache is an optimisation, never a source of truth: any Redis problem
+  // (down, timeout, corrupt entry) degrades to the database instead of failing
+  // a request - or, worse, failing after the database write already committed.
+  private async readCache(key: string): Promise<Billing | undefined> {
+    try {
+      const cached = await this.redisService.get<unknown>(key);
+      return this.isCachedBilling(cached) ? cached : undefined;
+    } catch (error) {
+      this.logger.warn(
+        `Cache read failed key=${key}; using the database: ${errorMessage(error)}`,
+      );
+      return undefined;
+    }
+  }
+
+  private async writeCache(key: string, billing: Billing): Promise<void> {
+    try {
+      await this.redisService.set(key, billing, CACHE_TTL_SECONDS);
+    } catch (error) {
+      this.logger.warn(`Cache write failed key=${key}: ${errorMessage(error)}`);
+    }
+  }
+
+  private async evictCache(id: string): Promise<void> {
+    try {
+      await this.redisService.del(this.cacheKey(id));
+    } catch (error) {
+      this.logger.warn(
+        `Cache eviction failed billingId=${id}; entry expires within ${CACHE_TTL_SECONDS}s: ${errorMessage(error)}`,
+      );
+    }
+  }
+
+  private isCachedBilling(value: unknown): value is Billing {
+    return (
+      value !== null &&
+      typeof value === 'object' &&
+      !Array.isArray(value) &&
+      typeof (value as Billing).id === 'string' &&
+      typeof (value as Billing).userId === 'string'
+    );
   }
 }

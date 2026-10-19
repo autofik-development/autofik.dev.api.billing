@@ -1,4 +1,9 @@
-import { Injectable, Logger, OnModuleInit } from '@nestjs/common';
+import {
+  BadRequestException,
+  Injectable,
+  Logger,
+  OnModuleInit,
+} from '@nestjs/common';
 import { SubscriptionApprovedEvent } from '../entities/subscriptionEvent';
 import { BillingService } from '../service/billing';
 import { errorMessage, errorStack } from '../utils/errorUtils';
@@ -33,6 +38,19 @@ export class SubscriptionEventConsumer implements OnModuleInit {
   }
 
   private async handle(event: SubscriptionApprovedEvent): Promise<void> {
+    if (event === null || typeof event !== 'object' || Array.isArray(event)) {
+      this.logger.error('Dropping subscription event that is not an object');
+      throw new BadRequestException('Subscription event must be an object');
+    }
+
+    // eventType is logged and switched on below; anything but a string is a malformed message.
+    if (typeof event.eventType !== 'string') {
+      this.logger.error(
+        'Dropping subscription event without a string eventType',
+      );
+      throw new BadRequestException('eventType must be a string');
+    }
+
     this.logger.log(`handle start eventType=${event.eventType}`);
 
     try {

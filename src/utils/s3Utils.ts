@@ -66,7 +66,11 @@ export class S3Service {
   }
 
   private buildReceiptKey(originalName: string): string {
-    const extension = extname(originalName).toLowerCase();
+    // The client controls the filename; only a short alphanumeric extension may reach the object key.
+    const rawExtension = extname(originalName).toLowerCase();
+    const extension = /^\.[a-z0-9]{1,16}$/.test(rawExtension)
+      ? rawExtension
+      : '';
     return `billing-receipts/${new Date().toISOString().slice(0, 10)}/${randomUUID()}${extension}`;
   }
 

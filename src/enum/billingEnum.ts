@@ -15,3 +15,12 @@ export type BillingRequestType = 'CREATE' | 'RENEWAL' | 'PLAN_CHANGE';
 export type PaymentStatus = 'PENDING' | 'SUCCESS' | 'FAILED';
 
 export type UserRole = string;
+
+export const BILLING_STATUSES: readonly BillingStatus[] = [
+  'PENDING',
+  'PAID',
+  'FAILED',
+  'CANCELLED',
+  'REFUNDED',
+  'EXPIRED',
+];

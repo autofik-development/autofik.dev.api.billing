@@ -38,13 +38,16 @@ export class MicroserviceTokenSdk {
       throw new ForbiddenException('Request is not scoped to this service');
     }
 
-    if (!user?.uuid) {
+    if (typeof user?.uuid !== 'string' || user.uuid.trim() === '') {
       throw new UnauthorizedException('Missing or invalid user context');
     }
 
+    const tokenStatus =
+      typeof user.TokenStatus === 'string' ? user.TokenStatus : '';
+
     if (
       user.isLogout ||
-      INVALID_TOKEN_STATUSES.includes((user.TokenStatus || '').toLowerCase())
+      INVALID_TOKEN_STATUSES.includes(tokenStatus.toLowerCase())
     ) {
       throw new UnauthorizedException('Access token is no longer valid');
     }
@@ -55,12 +58,14 @@ export class MicroserviceTokenSdk {
 
     return {
       id: user.uuid,
-      userId: user.userId,
+      userId: typeof user.userId === 'string' ? user.userId : undefined,
       role: this.toUserRole(user.role),
     };
   }
 
-  private toUserRole(role?: string): UserRole | undefined {
-    return role?.trim().toUpperCase() || undefined;
+  private toUserRole(role?: unknown): UserRole | undefined {
+    return typeof role === 'string'
+      ? role.trim().toUpperCase() || undefined
+      : undefined;
   }
 }

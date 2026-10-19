@@ -64,6 +64,7 @@ export class MedusaPlanService {
     }
 
     const plan = this.toPlan(medusaPlan);
+    this.assertUsablePlan(plan);
 
     if (userRole && plan.userRole && plan.userRole !== userRole) {
       throw new ForbiddenException('Plan is not available for this user role');
@@ -78,18 +79,62 @@ export class MedusaPlanService {
       data?: { plans?: MedusaPlan[] };
     }>('/store/plans');
 
-    return response.data?.plans ?? response.plans ?? [];
+    const plans = response?.data?.plans ?? response?.plans;
+
+    // Anything that is not a list of plan objects is an unusable catalog.
+    return Array.isArray(plans)
+      ? plans.filter(
+          (candidate): candidate is MedusaPlan =>
+            candidate !== null && typeof candidate === 'object',
+        )
+      : [];
+  }
+
+  // A plan's price and token credit are copied into billing rows, so a
+  // malformed catalog entry (NaN / negative price, negative credit, non-string
+  // id) must be refused here instead of being persisted.
+  private assertUsablePlan(plan: Plan): void {
+    const usable =
+      typeof plan.id === 'string' &&
+      plan.id.length > 0 &&
+      Number.isFinite(plan.price) &&
+      plan.price >= 0 &&
+      (plan.tokenCredit === undefined || plan.tokenCredit >= 0);
+
+    if (!usable) {
+      this.logger.error(
+        `Medusa returned an unusable plan id=${String(plan.id)} price=${String(plan.price)} tokenCredit=${String(plan.tokenCredit)}`,
+      );
+
+      throw new ServiceUnavailableException(
+        'Medusa plan service returned an invalid plan',
+      );
+    }
   }
 
   private async fetchJson<T>(path: string): Promise<T> {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), this.config.timeoutMs);
+
+    try {
+      return await this.requestJson<T>(path, controller.signal);
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  private async requestJson<T>(path: string, signal: AbortSignal): Promise<T> {
     let response: Response;
+    let bodyText: string;
 
     try {
       response = await fetch(`${this.config.baseUrl}${path}`, {
         headers: {
           'x-publishable-api-key': this.config.publishableKey,
         },
+        signal,
       });
+      bodyText = await response.text();
     } catch (error) {
       this.logger.error(
         `Medusa request failed path=${path}: ${errorMessage(error)}`,
@@ -100,7 +145,6 @@ export class MedusaPlanService {
       );
     }
 
-    const bodyText = await response.text();
     const body = this.parseJsonBody(bodyText);
     const message = this.getResponseMessage(body);
 
@@ -172,7 +216,7 @@ export class MedusaPlanService {
         plan.userRole ?? plan.role ?? metadata.user_role ?? metadata.userRole,
       ),
       price: Number(plan.price ?? 0),
-      currency: (plan.currency ?? plan.currency_code)?.toUpperCase(),
+      currency: this.toCurrency(plan.currency ?? plan.currency_code),
       tokenCredit: this.toOptionalNumber(
         plan.tokenCredit ??
           metadata.token_credit ??
@@ -219,6 +263,12 @@ export class MedusaPlanService {
       .sort((left, right) => left.displayOrder - right.displayOrder);
 
     return mapped.length > 0 ? mapped : undefined;
+  }
+
+  private toCurrency(value: unknown): string | undefined {
+    return typeof value === 'string'
+      ? value.toUpperCase() || undefined
+      : undefined;
   }
 
   private toOptionalNumber(value: unknown): number | undefined {

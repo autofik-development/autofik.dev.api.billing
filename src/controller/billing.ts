@@ -1,4 +1,5 @@
 import {
+  BadRequestException,
   Body,
   Controller,
   Get,
@@ -164,6 +165,11 @@ export class BillingController {
   @ApiOperation({ summary: 'List billings, optionally filtered by user' })
   @ApiQuery({ name: 'userId', required: false })
   async findAll(@Query('userId') userId?: string) {
+    // A repeated parameter (?userId=a&userId=b) arrives as an array; never forward it to the query layer.
+    if (userId !== undefined && typeof userId !== 'string') {
+      throw new BadRequestException('userId must be a single value');
+    }
+
     this.logger.log(`findAll start userId=${userId ?? 'all'}`);
 
     try {
@@ -500,6 +506,15 @@ export class AdminBillingController {
     @Param('billingId') billingId: string,
     @Body('adminId') adminId?: string,
   ) {
+    // approvedBy goes straight into the outbound event, which types it as a string.
+    if (
+      adminId !== undefined &&
+      adminId !== null &&
+      (typeof adminId !== 'string' || adminId.trim() === '')
+    ) {
+      throw new BadRequestException('adminId must be a non-empty string');
+    }
+
     const resolvedAdminId = adminId ?? DEFAULT_TEMP_ADMIN_ID;
 
     this.logger.log(
