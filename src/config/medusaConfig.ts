@@ -1,6 +1,8 @@
 export interface MedusaConfig {
   baseUrl: string;
   publishableKey: string;
+  /** Upper bound for one catalog request; a stalled Medusa must not hang the caller. */
+  timeoutMs: number;
 }
 
 export const medusaConfig = (): MedusaConfig => ({
@@ -9,4 +11,5 @@ export const medusaConfig = (): MedusaConfig => ({
     '',
   ),
   publishableKey: process.env.MEDUSA_PUBLISHABLE_API_KEY ?? '',
+  timeoutMs: Number(process.env.MEDUSA_TIMEOUT_MS) || 10_000,
 });

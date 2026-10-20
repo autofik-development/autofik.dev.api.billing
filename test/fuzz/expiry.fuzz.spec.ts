@@ -1,0 +1,252 @@
+import './support/env';
+import { ObjectId } from 'mongodb';
+import fc from 'fast-check';
+import { billingStatusArb } from './support/arbitraries';
+import { assertProperty } from './support/fuzzConfig';
+import {
+  billingRows,
+  createWorld,
+  DAY_MS,
+  dataViolations,
+  silenceLogs,
+  World,
+} from './support/harness';
+
+silenceLogs();
+
+const NOW = new Date('2026-06-15T12:00:00.000Z').getTime();
+
+/** expAt offsets around "now": long gone, 1 ms ago, exactly now, 1 ms ahead, far future, missing. */
+const offsetArb = fc.constantFrom(
+  -400 * DAY_MS,
+  -DAY_MS,
+  -1,
+  0,
+  1,
+  DAY_MS,
+  400 * DAY_MS,
+  undefined,
+);
+
+interface RowSpec {
+  subscription: number;
+  status: string;
+  offset: number | undefined;
+}
+
+const rowSpecsArb = fc.array(
+  fc.record({
+    subscription: fc.integer({ min: 0, max: 2 }),
+    status: billingStatusArb as fc.Arbitrary<string>,
+    offset: offsetArb,
+  }),
+  { minLength: 1, maxLength: 8 },
+);
+
+function insert(world: World, spec: RowSpec, index: number): void {
+  const id = new ObjectId();
+  const createdAt = new Date(Date.UTC(2020, 0, 1) + (index + 1) * 1000);
+  world.billingCol.docs.set(id.toHexString(), {
+    id,
+    userId: `user-${spec.subscription}`,
+    subscriptionId: `sub-${spec.subscription}`,
+    planId: 'plan-a',
+    tier: 'Standard',
+    amount: 20,
+    currency: 'USD',
+    status: spec.status,
+    expAt: spec.offset === undefined ? undefined : new Date(NOW + spec.offset),
+    tokenBalance: 10,
+    // PENDING + billingState would be a renewal/plan-change request; plain pending rows have none.
+    billingState: spec.status === 'PENDING' ? undefined : 'CREATE',
+    createdAt,
+    updatedAt: createdAt,
+  });
+}
+
+/** Which rows the job MUST expire: the subscription's latest snapshot, if it is PAID and strictly past due. */
+function expectedExpired(world: World): Set<string> {
+  const expected = new Set<string>();
+  const bySubscription = new Map<string, any[]>();
+  for (const row of billingRows(world)) {
+    bySubscription.set(row.subscriptionId, [
+      ...(bySubscription.get(row.subscriptionId) ?? []),
+      row,
+    ]);
+  }
+  for (const rows of bySubscription.values()) {
+    if (!rows.some((r) => r.status === 'PAID')) continue; // not "active" for the job
+    const snapshot = rows
+      .filter((r) => r.status === 'PAID' || r.status === 'EXPIRED')
+      .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime())[0];
+    if (
+      snapshot.status === 'PAID' &&
+      snapshot.expAt instanceof Date &&
+      snapshot.expAt.getTime() < NOW
+    ) {
+      expected.add(snapshot.id.toHexString());
+    }
+  }
+  return expected;
+}
+
+const runJob = (world: World): Promise<void> =>
+  (
+    world.billingService as unknown as { checkExpirations(): Promise<void> }
+  ).checkExpirations();
+
+describe('fuzz: subscription expiry job', () => {
+  beforeEach(() => {
+    jest.useFakeTimers({ now: NOW });
+  });
+  afterEach(() => {
+    jest.useRealTimers();
+  });
+
+  it('expires exactly the due snapshots, touches nothing else, and is safe to run repeatedly', async () => {
+    await assertProperty(
+      'expiry: eligibility, boundary and idempotency',
+      fc.asyncProperty(rowSpecsArb, async (specs) => {
+        const world = createWorld();
+        try {
+          specs.forEach((spec, index) => insert(world, spec, index));
+          const before = new Map(
+            billingRows(world).map((r) => [r.id.toHexString(), r.status]),
+          );
+          const expected = expectedExpired(world);
+
+          await runJob(world);
+
+          const eventsAfterFirstRun = world.rabbit.byKey(
+            'billing.subscription_expired',
+          );
+          for (const row of billingRows(world)) {
+            const id = row.id.toHexString();
+            const was = before.get(id);
+            const shouldExpire = expected.has(id);
+            if (shouldExpire && row.status !== 'EXPIRED')
+              throw new Error(`row ${id} (${was}) was due but not expired`);
+            if (!shouldExpire && row.status !== was)
+              throw new Error(
+                `row ${id} changed ${was} -> ${row.status} but was not due`,
+              );
+          }
+          if (eventsAfterFirstRun.length !== expected.size) {
+            throw new Error(
+              `${eventsAfterFirstRun.length} expiry events for ${expected.size} expired rows`,
+            );
+          }
+          const subscriptions = eventsAfterFirstRun.map(
+            (e) => e.payload.subscriptionId,
+          );
+          if (new Set(subscriptions).size !== subscriptions.length) {
+            throw new Error(
+              `duplicate expiry events: ${JSON.stringify(subscriptions)}`,
+            );
+          }
+
+          // Idempotency: more runs change nothing and publish nothing.
+          const snapshot = JSON.stringify(
+            billingRows(world).map((r) => [r.id.toHexString(), r.status]),
+          );
+          await runJob(world);
+          await runJob(world);
+          if (
+            JSON.stringify(
+              billingRows(world).map((r) => [r.id.toHexString(), r.status]),
+            ) !== snapshot
+          ) {
+            throw new Error('re-running the job changed statuses');
+          }
+          if (
+            world.rabbit.byKey('billing.subscription_expired').length !==
+            eventsAfterFirstRun.length
+          ) {
+            throw new Error('re-running the job published more expiry events');
+          }
+          const violations = dataViolations(world);
+          if (violations.length) throw new Error(violations.join('; '));
+        } finally {
+          world.dispose();
+        }
+      }),
+      'service',
+    );
+  });
+
+  it('treats expAt == now as NOT expired and expAt == now-1ms as expired', async () => {
+    for (const [offset, shouldExpire] of [
+      [0, false],
+      [1, false],
+      [-1, true],
+    ] as const) {
+      const world = createWorld();
+      try {
+        insert(world, { subscription: 0, status: 'PAID', offset }, 0);
+        await runJob(world);
+        expect(billingRows(world)[0].status).toBe(
+          shouldExpire ? 'EXPIRED' : 'PAID',
+        );
+      } finally {
+        world.dispose();
+      }
+    }
+  });
+
+  it('keeps going when one subscription fails mid-run (a bad row must not starve the others)', async () => {
+    await assertProperty(
+      'expiry: per-subscription failure isolation',
+      fc.asyncProperty(fc.integer({ min: 0, max: 3 }), async (poisoned) => {
+        const world = createWorld();
+        try {
+          for (let i = 0; i < 4; i += 1) {
+            insert(
+              world,
+              { subscription: i, status: 'PAID', offset: -DAY_MS },
+              i,
+            );
+          }
+          const original = world.billingRepo.markExpired.bind(
+            world.billingRepo,
+          );
+          world.billingRepo.markExpired = async (id: string) => {
+            const doc = world.billingCol.docs.get(id);
+            if (doc?.subscriptionId === `sub-${poisoned}`)
+              throw new Error('disk on fire');
+            return original(id);
+          };
+          await runJob(world);
+          const expired = billingRows(world).filter(
+            (r) => r.status === 'EXPIRED',
+          ).length;
+          if (expired !== 3)
+            throw new Error(`${expired} of 3 healthy subscriptions expired`);
+        } finally {
+          world.dispose();
+        }
+      }),
+      'service',
+    );
+  });
+
+  it('is driven by the interval and stops when the module is destroyed', async () => {
+    const world = createWorld();
+    try {
+      insert(world, { subscription: 0, status: 'PAID', offset: -1 }, 0);
+      await world.billingService.onModuleInit();
+      await jest.advanceTimersByTimeAsync(60_000);
+      for (let i = 0; i < 50; i += 1) await Promise.resolve();
+      expect(billingRows(world)[0].status).toBe('EXPIRED');
+
+      await world.billingService.onModuleDestroy();
+      insert(world, { subscription: 1, status: 'PAID', offset: -1 }, 1);
+      await jest.advanceTimersByTimeAsync(5 * 60_000);
+      for (let i = 0; i < 50; i += 1) await Promise.resolve();
+      expect(
+        billingRows(world).find((r) => r.subscriptionId === 'sub-1')!.status,
+      ).toBe('PAID');
+    } finally {
+      world.dispose();
+    }
+  });
+});

@@ -72,16 +72,42 @@ export class RabbitMQService implements OnModuleInit, OnModuleDestroy {
         return;
       }
 
-      void Promise.resolve(handler(JSON.parse(message.content.toString())))
+      // amqplib does not catch exceptions thrown by a consumer callback - they
+      // tear the whole connection down - so nothing may escape from here, and a
+      // malformed message must be dropped (no requeue) rather than redelivered.
+      let payload: unknown;
+      try {
+        payload = JSON.parse(message.content.toString());
+      } catch (error) {
+        this.logger.error(
+          `Dropping malformed message from ${queue}: ${errorMessage(error)}`,
+        );
+        this.settle(() => channel.nack(message, false, false), queue);
+        return;
+      }
+
+      void Promise.resolve()
+        .then(() => handler(payload))
         .then(() => channel.ack(message))
         .catch((error) => {
           this.logger.error(
             `Error handling message from ${queue}: ${errorMessage(error)}`,
             errorStack(error),
           );
-          channel.nack(message, false, false);
+          this.settle(() => channel.nack(message, false, false), queue);
         });
     });
+  }
+
+  /** ack/nack throw when the channel has already closed; that must not become an unhandled rejection. */
+  private settle(action: () => void, queue: string): void {
+    try {
+      action();
+    } catch (error) {
+      this.logger.error(
+        `Could not settle message from ${queue}: ${errorMessage(error)}`,
+      );
+    }
   }
 
   private requireChannel(): amqplib.Channel {

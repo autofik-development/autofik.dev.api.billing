@@ -9,6 +9,7 @@ import { CreatePaymentInput, PaymentTransaction } from '../entities/payment';
 import { BillingRepository } from '../repository/billing';
 import { PaymentRepository } from '../repository/payment';
 import { assertObjectId } from '../utils/mongoUtils';
+import { validateReceipt } from '../utils/receiptValidation';
 import { S3Service, UploadableFile } from '../utils/s3Utils';
 
 export interface PaymentSubmission {
@@ -46,8 +47,10 @@ export class PaymentService {
       );
     }
 
+    // Content is checked before anything is uploaded; the file is then stored
+    // under the type and extension detected from its bytes, not the client's claim.
     const uploadedReceipt = receipt
-      ? await this.s3Service.uploadPaymentReceipt(receipt)
+      ? await this.uploadValidatedReceipt(receipt)
       : undefined;
 
     const receiptUrl = uploadedReceipt?.receiptUrl ?? input.receiptUrl;
@@ -74,6 +77,16 @@ export class PaymentService {
     });
 
     return { billing, payment };
+  }
+
+  private async uploadValidatedReceipt(receipt: UploadableFile) {
+    const { mimetype, extension } = validateReceipt(receipt);
+
+    return this.s3Service.uploadPaymentReceipt({
+      ...receipt,
+      originalname: `receipt.${extension}`,
+      mimetype,
+    });
   }
 
   async findLatestForBilling(

@@ -21,6 +21,7 @@ import { PaymentService } from '../service/payment';
 import { AuthUser } from '../graphql/context/authUserContext';
 import type { CurrentUser } from '../graphql/context/microserviceTokenSdk';
 import { errorMessage, errorStack } from '../utils/errorUtils';
+import { MAX_RECEIPT_BYTES } from '../utils/receiptValidation';
 import type { UploadableFile } from '../utils/s3Utils';
 import { successResponse } from '../utils/responseUtils';
 
@@ -45,11 +46,15 @@ export class BillingPaymentController {
   constructor(private readonly paymentService: PaymentService) {}
 
   @Post(':billingId/payment')
-  @UseInterceptors(FileInterceptor('receipt'))
+  @UseInterceptors(
+    FileInterceptor('receipt', {
+      limits: { fileSize: MAX_RECEIPT_BYTES, files: 1 },
+    }),
+  )
   @ApiConsumes('multipart/form-data')
   @ApiOperation({
     summary:
-      'Submit payment evidence for a pending renewal/plan-change request',
+      'Submit payment evidence for a pending renewal/plan-change request. A receipt must be a JPEG, PNG, WebP, HEIC/HEIF photo or a PDF, up to 15 MB.',
   })
   @ApiParam({ name: 'billingId' })
   @ApiHeader(AUTHORIZATION_HEADER)
