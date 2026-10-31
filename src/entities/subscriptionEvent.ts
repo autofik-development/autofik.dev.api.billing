@@ -21,7 +21,7 @@ export interface SubscriptionApprovedEvent {
   transactionHash?: string;
   startAt: string;
   expAt: string;
-  approvedBy: string;
+  approvedBy?: string;
   approvedAt: string;
   tokensGranted?: number;
   tokenBalance?: number;

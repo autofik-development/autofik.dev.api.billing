@@ -356,7 +356,7 @@ export class BillingService implements OnModuleInit, OnModuleDestroy {
     };
   }
 
-  async approveRequest(billingId: string, adminId: string): Promise<Billing> {
+  async approveRequest(billingId: string, adminId?: string): Promise<Billing> {
     assertObjectId(billingId, 'billingId');
 
     // pending-check -> credit tokens -> mark PAID must run once per billing
@@ -367,7 +367,7 @@ export class BillingService implements OnModuleInit, OnModuleDestroy {
 
   private async approvePendingRequest(
     billingId: string,
-    adminId: string,
+    adminId?: string,
   ): Promise<Billing> {
     const pending = await this.getPendingRequest(billingId);
 
@@ -602,7 +602,7 @@ export class BillingService implements OnModuleInit, OnModuleDestroy {
   private publishRequestApproved(
     billing: Billing,
     payment: PaymentTransaction,
-    adminId: string,
+    adminId: string | undefined,
     approvedAt: Date,
   ): void {
     if (
