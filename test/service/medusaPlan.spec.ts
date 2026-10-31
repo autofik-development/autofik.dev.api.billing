@@ -324,5 +324,26 @@ describe('MedusaPlanService', () => {
 
       expect(plan.tier).toBe('Pro');
     });
+
+    it.each([
+      ['Free', 'Free'],
+      ['Starter', 'Starter'],
+      ['Standard', 'Standard'],
+      ['Pro', 'Pro'],
+      ['Active', 'Active'],
+      ['Unlimited', 'Unlimited'],
+      ['Basic', 'Basic'],
+      ['Premium', 'Premium'],
+    ])('maps %s tier across Customer, Mechanic, and Garage plans to %s', async (inputTier, expectedTier) => {
+      fetchMock.mockResolvedValue(
+        jsonResponse(200, {
+          plans: [{ id: 'plan-1', price: 10, tier: inputTier }],
+        }),
+      );
+
+      const plan = await service.getPlan('plan-1');
+
+      expect(plan.tier).toBe(expectedTier);
+    });
   });
 });

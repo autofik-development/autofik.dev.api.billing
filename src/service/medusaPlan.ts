@@ -298,6 +298,10 @@ export class MedusaPlanService {
       STARTER: 'Starter',
       STANDARD: 'Standard',
       PRO: 'Pro',
+      ACTIVE: 'Active',
+      UNLIMITED: 'Unlimited',
+      BASIC: 'Basic',
+      PREMIUM: 'Premium',
       BUSINESS: 'Pro',
     };
 
