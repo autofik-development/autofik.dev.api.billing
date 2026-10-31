@@ -20,7 +20,7 @@ counterexample (for state-machine tests, also the operation sequence and a dump 
 
 | File | Covers |
 |---|---|
-| `billing.fuzz.spec.ts` | `POST /billings` input fuzzing, server-controlled fields, hostile raw bodies, ObjectId validation on every `billingId` route |
+| `billing.fuzz.spec.ts` | `POST /billings` is gone (404, nothing stored), admin-token guard on `GET /billings`, `PATCH …/status` and `/admin/billings/*`, ObjectId validation on every `billingId` route |
 | `auth.fuzz.spec.ts` | `user-context` / `service-code` fuzzing on the 7 gated routes; unauthenticated routes stay unauthenticated |
 | `billing-state-machine.fuzz.spec.ts` | random renew / change-plan / pay / approve / reject / cancel / expire / duplicate-event sequences checked against a model; token-balance chain |
 | `payment.fuzz.spec.ts` | receipt metadata + multipart fuzzing, ownership, S3 failure, S3 key safety, admin approve/reject fuzzing |
@@ -62,8 +62,10 @@ New 400 messages: `userId is required`, `amount must be a non-negative number`, 
   evidence and no token credit (the next approval then starts from 0 and tokens are lost). The transition table is a
   product decision, so this is pinned as `it.failing` in `response-contract.fuzz.spec.ts` (it will start failing,
   prompting removal of the marker, once a rule is enforced).
-* **Admin routes and `POST /billings` / `GET /billings` / `PATCH status` are unauthenticated** in this service
-  (documented architecture: they rely on the gateway/network). Admin identity is not verified at all.
+* **`POST /billings` was removed** (any caller could file a billing for any userId and amount; billings come only from
+  `subscription.approved`), and **`PATCH /billings/:id/status` now requires `microservice_admin_token`**
+  (`AdminTokenMiddleware`, checked against `MICROSERVICE_ADMIN_TOKEN`). The same guard covers `GET /billings` (lists
+  every billing) and `/admin/billings/*` (approve / reject). Customers read their own billings via `GET /billings/me`.
 * **Locks are per process.** `KeyedMutex` fixes races within one instance only. Two replicas can still race; that needs an
   atomic conditional write (`findOneAndUpdate` on `status: PENDING`) and a DB-level unique guard (the existing TODO on
   `BillingEntity.sourceEventId`). This cannot be validated without a real MongoDB.

@@ -44,6 +44,10 @@ process.env.ONESIGNAL_API_KEY = '';
 export const FUZZ_SERVICE_CODE = 'billing-fuzz';
 process.env.SERVICE_CODE = FUZZ_SERVICE_CODE;
 
+// Admin-only routes (AdminTokenMiddleware) are exercised with a known secret.
+export const FUZZ_ADMIN_TOKEN = 'fuzz-admin-token';
+process.env.MICROSERVICE_ADMIN_TOKEN = FUZZ_ADMIN_TOKEN;
+
 // Keep the (faked-timer) expiry checker from firing on its own in service-level tests.
 process.env.BILLING_EXPIRY_CHECK_INTERVAL_MS = '60000';
 

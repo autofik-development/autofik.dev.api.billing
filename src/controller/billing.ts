@@ -19,7 +19,6 @@ import {
   ApiQuery,
   ApiTags,
 } from '@nestjs/swagger';
-import type { CreateBillingInput } from '../entities/billing';
 import type { BillingStatus } from '../enum';
 import { BillingService } from '../service/billing';
 import { AuthUser } from '../graphql/context/authUserContext';
@@ -40,6 +39,13 @@ const USER_CONTEXT_HEADER = {
   required: true,
   description:
     'Dev-only: JSON the gateway would normally set, e.g. {"user":{"uuid":"00000000-0000-4000-8000-000000000001","role":"GARAGE","otpVerify":true,"profileVerify":true,"isLogout":false}}',
+};
+
+const ADMIN_TOKEN_HEADER = {
+  name: 'microservice_admin_token',
+  required: true,
+  description:
+    "Shared admin secret; must equal this service's MICROSERVICE_ADMIN_TOKEN (see AdminTokenMiddleware).",
 };
 
 /** Wraps a data schema in the `successResponse` envelope. */
@@ -123,47 +129,17 @@ export class BillingController {
 
   constructor(private readonly billingService: BillingService) {}
 
-  @Post()
-  @ApiOperation({ summary: 'Create a billing record' })
-  @ApiBody({
-    schema: {
-      type: 'object',
-      required: ['userId', 'amount', 'currency'],
-      properties: {
-        userId: { type: 'string' },
-        amount: { type: 'number' },
-        currency: { type: 'string' },
-        description: { type: 'string' },
-        dueAt: { type: 'string', format: 'date-time' },
-      },
-    },
-  })
-  async create(@Body() body: CreateBillingInput) {
-    this.logger.log(`create start userId=${body.userId}`);
-
-    try {
-      const billing = await this.billingService.create(body);
-
-      this.logger.log(`create success billingId=${billing.id}`);
-
-      return successResponse(
-        billing,
-        'Billing created successfully',
-        'BILLING_CREATE_SUCCESS',
-      );
-    } catch (error) {
-      this.logger.error(
-        `create failed userId=${body.userId}: ${errorMessage(error)}`,
-        errorStack(error),
-      );
-
-      throw error;
-    }
-  }
+  // No POST /billings: billings are created only from subscription.approved
+  // events (SubscriptionEventConsumer). An HTTP create let any caller file a
+  // billing for any userId with any amount.
 
   @Get()
-  @ApiOperation({ summary: 'List billings, optionally filtered by user' })
+  @ApiOperation({
+    summary:
+      'List billings, optionally filtered by user (admin only: microservice_admin_token)',
+  })
   @ApiQuery({ name: 'userId', required: false })
+  @ApiHeader(ADMIN_TOKEN_HEADER)
   async findAll(@Query('userId') userId?: string) {
     // A repeated parameter (?userId=a&userId=b) arrives as an array; never forward it to the query layer.
     if (userId !== undefined && typeof userId !== 'string') {
@@ -255,8 +231,11 @@ export class BillingController {
   }
 
   @Patch(':billingId/status')
-  @ApiOperation({ summary: 'Update a billing status' })
+  @ApiOperation({
+    summary: 'Update a billing status (admin only: microservice_admin_token)',
+  })
   @ApiParam({ name: 'billingId' })
+  @ApiHeader(ADMIN_TOKEN_HEADER)
   @ApiBody({
     schema: {
       type: 'object',
@@ -487,6 +466,7 @@ export class BillingController {
 }
 
 @ApiTags('admin/billings')
+@ApiHeader(ADMIN_TOKEN_HEADER)
 @Controller('admin/billings')
 export class AdminBillingController {
   private readonly logger = new Logger(AdminBillingController.name);

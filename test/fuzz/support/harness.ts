@@ -23,7 +23,7 @@ import { OneSignalService } from '../../../src/utils/oneSignalUtils';
 import { RabbitMQService } from '../../../src/utils/rabbitmqUtils';
 import { RedisService } from '../../../src/utils/redisUtils';
 import { S3Service } from '../../../src/utils/s3Utils';
-import { FUZZ_SERVICE_CODE } from './env';
+import { FUZZ_ADMIN_TOKEN, FUZZ_SERVICE_CODE } from './env';
 import {
   FakeMedusa,
   FakeMongoCollection,
@@ -39,6 +39,11 @@ import {
 export const silenceLogs = (): void => {
   Logger.overrideLogger(false);
 };
+
+/** The header admin-only routes (AdminTokenMiddleware) require. */
+export const adminTokenHeaders = (): Record<string, string> => ({
+  microservice_admin_token: FUZZ_ADMIN_TOKEN,
+});
 
 export const BILLING_STATUSES = [
   'PENDING',

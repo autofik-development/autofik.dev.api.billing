@@ -5,6 +5,7 @@ import { MicroserviceTokenSdk } from '../../src/graphql/context/microserviceToke
 import { RabbitMQService } from '../../src/utils/rabbitmqUtils';
 import { S3Service } from '../../src/utils/s3Utils';
 import {
+  adminTokenHeaders,
   assertEnvelope,
   billingRows,
   createHttpApp,
@@ -88,48 +89,23 @@ describe('regression: POST /billings input validation', () => {
     world.dispose();
   });
 
-  // Before: 201, and a billing row with userId/amount/currency all undefined was stored.
-  it('rejects an empty body and stores nothing', async () => {
-    const res = await http(app).post('/billings').send({});
-    assertEnvelope(res);
-    expect(res.status).toBe(400);
-    expect(billingRows(world)).toHaveLength(0);
-  });
-
-  // Before: 500 "Invalid time value" - AFTER the row (with an Invalid Date) had been saved.
-  it('rejects an unparseable date with 400 and stores nothing', async () => {
+  // Before: POST /billings stored whatever it was sent (any userId, any
+  // amount). The route is gone - billings come only from subscription.approved.
+  it('POST /billings is gone: 404 and nothing stored', async () => {
     const res = await http(app)
       .post('/billings')
-      .send({ userId: 'u', amount: 1, currency: 'USD', dueAt: 'not-a-date' });
+      .send({ userId: 'u', amount: 1, currency: 'USD' });
     assertEnvelope(res);
-    expect(res.status).toBe(400);
-    expect(billingRows(world)).toHaveLength(0);
-  });
-
-  // Before: stored as-is (negative amount, string amount, object currency ...).
-  it.each([
-    [{ userId: 'u', amount: -1, currency: 'USD' }],
-    [{ userId: 'u', amount: '20', currency: 'USD' }],
-    [{ userId: 'u', amount: Infinity, currency: 'USD' }],
-    [{ userId: 'u', amount: 1, currency: { code: 'USD' } }],
-    [{ userId: '   ', amount: 1, currency: 'USD' }],
-    [{ userId: 'u', amount: 1, currency: 'USD', tokenBalance: -5 }],
-  ])('rejects %j', async (body) => {
-    const res = await http(app).post('/billings').send(body);
-    expect(res.status).toBe(400);
+    expect(res.status).toBe(404);
     expect(billingRows(world)).toHaveLength(0);
   });
 
   // Before: 500 PayloadTooLargeError mapped to "Internal server error".
   it('answers an oversized body with 413 and the error envelope', async () => {
     const res = await http(app)
-      .post('/billings')
-      .send({
-        userId: 'u',
-        amount: 1,
-        currency: 'USD',
-        description: 'x'.repeat(2_000_000),
-      });
+      .patch('/billings/507f1f77bcf86cd799439011/status')
+      .set(adminTokenHeaders())
+      .send({ status: 'PAID', note: 'x'.repeat(2_000_000) });
     assertEnvelope(res);
     expect(res.status).toBe(413);
     expect(res.body.code).toBe('PAYLOAD_TOO_LARGE');
@@ -137,7 +113,9 @@ describe('regression: POST /billings input validation', () => {
 
   // Before: 200 listing everything / array forwarded into the query layer.
   it('GET /billings refuses a repeated userId filter', async () => {
-    const res = await http(app).get('/billings?userId=a&userId=b');
+    const res = await http(app)
+      .get('/billings?userId=a&userId=b')
+      .set(adminTokenHeaders());
     expect(res.status).toBe(400);
   });
 
@@ -150,6 +128,7 @@ describe('regression: POST /billings input validation', () => {
       try {
         const res = await http(a)
           .patch(`/billings/${id}/status`)
+          .set(adminTokenHeaders())
           .send({ status });
         expect(res.status).toBe(400);
         expect(
@@ -534,6 +513,7 @@ describe('regression: admin / reject / payment inputs', () => {
   ])('reject needs a text reason: %j', async (body) => {
     const res = await http(app)
       .post(`/admin/billings/${ctx.id}/reject`)
+      .set(adminTokenHeaders())
       .send(body);
     expect(res.status).toBe(400);
     expect(
@@ -548,6 +528,7 @@ describe('regression: admin / reject / payment inputs', () => {
     async (adminId) => {
       const res = await http(app)
         .post(`/admin/billings/${ctx.id}/approve`)
+        .set(adminTokenHeaders())
         .send({ adminId });
       expect(res.status).toBe(400);
       expect(

@@ -15,6 +15,7 @@ import {
 import { SubscriptionEventConsumer } from './consumer';
 import { BillingEntity, PaymentTransactionEntity } from './entities';
 import { MicroserviceTokenSdk } from './graphql/context/microserviceTokenSdk';
+import { AdminTokenMiddleware } from './middleware/adminTokenMiddleware';
 import { AuthMiddleware } from './middleware/authMiddleware';
 import { BillingRepository, PaymentRepository } from './repository';
 import { BillingService, MedusaPlanService, PaymentService } from './service';
@@ -50,12 +51,21 @@ import { S3Service } from './utils/s3Utils';
 })
 export class AppModule implements NestModule {
   configure(consumer: MiddlewareConsumer): void {
+    // Admin-only routes take the shared microservice_admin_token, never a
+    // caller identity: listing every billing, setting a status (PAID grants
+    // the plan), and approving / rejecting a request. Customers read their own
+    // billings through GET /billings/me.
+    consumer
+      .apply(AdminTokenMiddleware)
+      .forRoutes(
+        { path: 'billings', method: RequestMethod.GET },
+        { path: 'billings/:billingId/status', method: RequestMethod.PATCH },
+        AdminBillingController,
+      );
+
     // BillingController's currentSubscription/renew/change-plan/cancel/me/
     // findOne routes and BillingPaymentController's submitPayment all resolve
-    // a caller identity, so those are the only ones gated here -
-    // BillingController's create/findAll/updateStatus routes have no
-    // caller-identity concept and AdminBillingController is admin-only, so
-    // both stay untouched.
+    // a caller identity, so those are the only ones gated here.
     consumer.apply(AuthMiddleware).forRoutes(
       {
         path: 'billings/subscriptions/:subscriptionId/current',

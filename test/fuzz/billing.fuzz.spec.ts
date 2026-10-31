@@ -1,25 +1,25 @@
 import './support/env';
 import { INestApplication } from '@nestjs/common';
 import fc from 'fast-check';
+import { FUZZ_ADMIN_TOKEN } from './support/env';
 import {
   anyIdSegmentArb,
-  fuzzyCreateBodyArb,
   invalidObjectIdArb,
   mixedCaseObjectIdArb,
   objectIdArb,
-  validCreateBodyArb,
 } from './support/arbitraries';
 import { assertProperty } from './support/fuzzConfig';
 import {
+  adminTokenHeaders,
   assertEnvelope,
   assertNoServerError,
   billingRows,
   createHttpApp,
   createWorld,
-  dataViolations,
   gatewayHeaders,
   http,
   paymentRows,
+  seedSubscription,
   seg,
   silenceLogs,
   validGatewayUser,
@@ -28,44 +28,7 @@ import {
 
 silenceLogs();
 
-/**
- * Contract for POST /billings, derived from CreateBillingInput + the swagger
- * schema on the controller: userId/currency are non-empty strings, amount is a
- * finite non-negative number, optional text fields are strings, optional dates
- * are parseable. (See "Bugs found" in test/fuzz/README.md - the service did not
- * enforce any of this before the fuzz suite was added.)
- */
-const isNonEmptyString = (v: unknown): v is string =>
-  typeof v === 'string' && v.trim().length > 0;
-const isOptionalString = (v: unknown): boolean =>
-  v === undefined || v === null || typeof v === 'string';
-const isOptionalNonNegative = (v: unknown): boolean =>
-  v === undefined ||
-  v === null ||
-  (typeof v === 'number' && Number.isFinite(v) && v >= 0);
-const isOptionalDate = (v: unknown): boolean =>
-  v === undefined ||
-  v === null ||
-  (typeof v === 'string' && !Number.isNaN(new Date(v).getTime()));
-
-const isValidCreateBody = (b: Record<string, unknown>): boolean =>
-  isNonEmptyString(b.userId) &&
-  typeof b.amount === 'number' &&
-  Number.isFinite(b.amount) &&
-  b.amount >= 0 &&
-  isNonEmptyString(b.currency) &&
-  [
-    b.subscriptionId,
-    b.planId,
-    b.tier,
-    b.description,
-    b.billingPeriod,
-    b.sourceEventId,
-  ].every(isOptionalString) &&
-  [b.tokenCredit, b.tokenBalance].every(isOptionalNonNegative) &&
-  [b.expAt, b.dueAt].every(isOptionalDate);
-
-describe('fuzz: billing creation (POST /billings)', () => {
+describe('POST /billings no longer exists', () => {
   let world: World;
   let app: INestApplication;
 
@@ -79,173 +42,162 @@ describe('fuzz: billing creation (POST /billings)', () => {
     world.dispose();
   });
 
-  it('never crashes, always answers with the envelope, and persists only well-formed documents', async () => {
-    await assertProperty(
-      'create: controlled response + no malformed document persisted',
-      fc.asyncProperty(fuzzyCreateBodyArb, async (body) => {
-        const before = billingRows(world).length;
-        const res = await http(app).post('/billings').send(body);
-
-        assertEnvelope(res, 'POST /billings');
-
-        const persisted = billingRows(world).length - before;
-        if (isValidCreateBody(body)) {
-          if (res.status !== 201) {
-            throw new Error(
-              `valid body rejected with ${res.status}: ${JSON.stringify(res.body)}`,
-            );
-          }
-          if (persisted !== 1) {
-            throw new Error(`valid body persisted ${persisted} documents`);
-          }
-        } else {
-          if (res.status < 400 || res.status >= 500) {
-            throw new Error(
-              `invalid body answered ${res.status}: ${JSON.stringify(res.body).slice(0, 200)}`,
-            );
-          }
-          if (persisted !== 0) {
-            throw new Error(`invalid body persisted ${persisted} document(s)`);
-          }
-        }
-
-        const violations = dataViolations(world);
-        if (violations.length) {
-          throw new Error(`data invariants violated: ${violations.join('; ')}`);
-        }
-      }),
-      'http',
-    );
-  });
-
-  it('never lets the client choose server-controlled fields', async () => {
-    await assertProperty(
-      'create: status/id/timestamps/rejection fields are server-controlled',
-      fc.asyncProperty(
-        fuzzyCreateBodyArb.filter(isValidCreateBody),
-        async (body) => {
-          const before = new Set(
-            billingRows(world).map((r) => r.id.toHexString()),
-          );
-          const res = await http(app).post('/billings').send(body);
-          if (res.status !== 201) {
-            throw new Error(`valid body rejected with ${res.status}`);
-          }
-          const created = billingRows(world).filter(
-            (r) => !before.has(r.id.toHexString()),
-          );
-          if (created.length !== 1) {
-            throw new Error(
-              `expected exactly one new row, got ${created.length}`,
-            );
-          }
-          const [row] = created;
-          if (row.status !== 'PENDING') {
-            throw new Error(
-              `client-supplied status leaked: ${String(row.status)}`,
-            );
-          }
-          if (row.paidAt || row.cancelledAt || row.rejectionReason) {
-            throw new Error(
-              'client-supplied paidAt/cancelledAt/rejectionReason leaked',
-            );
-          }
-          if (typeof body.id === 'string' && row.id.toHexString() === body.id) {
-            throw new Error('client-supplied id leaked');
-          }
-          if (row.billingState) {
-            throw new Error(
-              `client-supplied billingState leaked: ${String(row.billingState)}`,
-            );
-          }
-          if (({} as Record<string, unknown>).isAdmin !== undefined) {
-            throw new Error('Object.prototype was polluted');
-          }
-        },
-      ),
-      'http',
-    );
-  });
-
-  it('accepts every valid body and publishes exactly one billing.created', async () => {
-    await assertProperty(
-      'create: valid input succeeds and publishes once',
-      fc.asyncProperty(validCreateBodyArb, async (body) => {
-        const events = world.rabbit.byKey('billing.created').length;
-        const res = await http(app).post('/billings').send(body);
-        assertEnvelope(res, 'POST /billings');
-        if (res.status !== 201) {
-          throw new Error(
-            `valid body rejected with ${res.status}: ${JSON.stringify(res.body)}`,
-          );
-        }
-        if (
-          res.body.data.userId !== body.userId ||
-          res.body.data.amount !== body.amount ||
-          res.body.data.currency !== body.currency
-        ) {
-          throw new Error('response does not echo the stored billing');
-        }
-        if (res.body.data.status !== 'PENDING') {
-          throw new Error(
-            `new billing is ${res.body.data.status}, expected PENDING`,
-          );
-        }
-        if (world.rabbit.byKey('billing.created').length !== events + 1) {
-          throw new Error('billing.created was not published exactly once');
-        }
-      }),
-      'http',
-    );
-  });
-
-  it('survives hostile raw bodies (prototype keys, duplicate keys, control chars, deep nesting)', async () => {
-    const rawBodies = [
-      '{"__proto__":{"isAdmin":true},"userId":"u","amount":1,"currency":"USD"}',
-      '{"constructor":{"prototype":{"isAdmin":true}},"userId":"u","amount":1,"currency":"USD"}',
-      '{"userId":"u","userId":"victim","amount":1,"currency":"USD"}',
-      '{"userId":"u\\u0000x","amount":1,"currency":"US\\r\\nD"}',
-      '{"userId":"u","amount":1e999,"currency":"USD"}',
-      '{"userId":"u","amount":-0,"currency":"USD"}',
-      `${'['.repeat(5_000)}${']'.repeat(5_000)}`,
-      '{"userId":' +
-        '{"a":'.repeat(500) +
-        '1' +
-        '}'.repeat(500) +
-        ',"amount":1,"currency":"USD"}',
-      '{"userId":"u","amount":1,"currency":"USD"',
-      '',
-      'null',
-      '[]',
-      '"str"',
-      '123',
-    ];
-    for (const raw of rawBodies) {
-      const res = await http(app)
-        .post('/billings')
-        .set('content-type', 'application/json')
-        .send(raw);
-      assertEnvelope(res, `raw body ${raw.slice(0, 40)}`);
-      assertNoServerError(res, `raw body ${raw.slice(0, 40)}`);
-    }
-    expect(({} as Record<string, unknown>).isAdmin).toBeUndefined();
-    const violations = dataViolations(world);
-    expect(violations).toEqual([]);
-  });
-
-  it('answers oversized bodies with a controlled 4xx, not a 5xx', async () => {
+  // Billings are created only from subscription.approved events. The HTTP
+  // create let any caller file a billing for any userId with any amount.
+  it.each([
+    [{ userId: 'u', amount: 0, currency: 'USD' }],
+    [{ userId: 'victim', amount: 1, currency: 'USD', status: 'PAID' }],
+    [{}],
+  ])('answers %j with 404 and creates nothing', async (body) => {
     const res = await http(app)
       .post('/billings')
-      .send({
-        userId: 'u',
-        amount: 1,
-        currency: 'USD',
-        description: 'x'.repeat(2_000_000),
-      });
-    assertEnvelope(res, 'oversized body');
-    expect(res.status).toBeGreaterThanOrEqual(400);
-    expect(res.status).toBeLessThan(500);
+      .set(adminTokenHeaders())
+      .set(
+        gatewayHeaders(
+          validGatewayUser('00000000-0000-4000-8000-000000000001'),
+        ),
+      )
+      .send(body);
+    assertEnvelope(res, 'POST /billings');
+    expect(res.status).toBe(404);
     expect(billingRows(world)).toHaveLength(0);
+    expect(world.rabbit.byKey('billing.created')).toHaveLength(0);
+  });
+});
+
+describe('GET /billings and /admin/billings/* are admin-only (microservice_admin_token)', () => {
+  let world: World;
+  let app: INestApplication;
+  let billingId: string;
+  const customer = gatewayHeaders(
+    validGatewayUser('00000000-0000-4000-8000-000000000001'),
+  );
+
+  beforeEach(async () => {
+    world = createWorld();
+    app = await createHttpApp(world);
+    await seedSubscription(world);
+    billingId = billingRows(world)[0].id.toHexString();
+  });
+
+  afterEach(async () => {
+    await app.close();
+    world.dispose();
+  });
+
+  const routes = () => [
+    { name: 'GET /billings', call: () => http(app).get('/billings') },
+    {
+      name: 'POST /admin/billings/:id/approve',
+      call: () => http(app).post(`/admin/billings/${billingId}/approve`),
+    },
+    {
+      name: 'POST /admin/billings/:id/reject',
+      call: () =>
+        http(app)
+          .post(`/admin/billings/${billingId}/reject`)
+          .send({ reason: 'no' }),
+    },
+  ];
+
+  it.each([
+    ['no header', {}],
+    ['wrong token', { microservice_admin_token: 'not-the-token' }],
+    ['a customer identity only', customer],
+  ])('refuses %s with 401 and reads nothing', async (_name, headers) => {
+    for (const route of routes()) {
+      const queries = world.billingCol.queryCount;
+      const res = await route.call().set(headers);
+      assertEnvelope(res, route.name);
+      if (res.status !== 401)
+        throw new Error(`${route.name} answered ${res.status}, expected 401`);
+      expect(world.billingCol.queryCount).toBe(queries);
+    }
+  });
+
+  it('lets the admin token list every billing, or one user’s', async () => {
+    const all = await http(app).get('/billings').set(adminTokenHeaders());
+    expect(all.status).toBe(200);
+    expect(all.body.data).toHaveLength(1);
+
+    const filtered = await http(app)
+      .get('/billings?userId=nobody')
+      .set(adminTokenHeaders());
+    expect(filtered.status).toBe(200);
+    expect(filtered.body.data).toHaveLength(0);
+  });
+
+  it('leaves GET /billings/me to the customer, without the admin token', async () => {
+    const res = await http(app).get('/billings/me').set(customer);
+    expect(res.status).toBe(200);
+  });
+});
+
+describe('PATCH /billings/:id/status is admin-only (microservice_admin_token)', () => {
+  let world: World;
+  let app: INestApplication;
+  let id: string;
+  let initial: string;
+
+  beforeEach(async () => {
+    world = createWorld();
+    app = await createHttpApp(world);
+    await seedSubscription(world);
+    const [row] = billingRows(world);
+    id = row.id.toHexString();
+    initial = String(row.status);
+  });
+
+  afterEach(async () => {
+    await app.close();
+    world.dispose();
+  });
+
+  const patch = (headers: Record<string, string>) =>
+    http(app)
+      .patch(`/billings/${id}/status`)
+      .set(headers)
+      .send({ status: 'FAILED' });
+  const statusOf = () =>
+    billingRows(world).find((r) => r.id.toHexString() === id)?.status;
+
+  it.each([
+    ['no header', {}],
+    ['wrong token', { microservice_admin_token: 'not-the-token' }],
+    [
+      'token with a suffix',
+      { microservice_admin_token: `${FUZZ_ADMIN_TOKEN}x` },
+    ],
+    [
+      'a customer identity only',
+      gatewayHeaders(validGatewayUser('00000000-0000-4000-8000-000000000001')),
+    ],
+  ])('refuses %s with 401 and changes nothing', async (_name, headers) => {
+    const queries = world.billingCol.queryCount;
+    const res = await patch(headers);
+    assertEnvelope(res, 'PATCH status');
+    expect(res.status).toBe(401);
+    expect(statusOf()).toBe(initial);
+    expect(world.billingCol.queryCount).toBe(queries);
+  });
+
+  it('accepts the admin token', async () => {
+    const res = await patch(adminTokenHeaders());
+    assertEnvelope(res, 'PATCH status');
+    expect(res.status).toBe(200);
+    expect(statusOf()).toBe('FAILED');
+  });
+
+  it('refuses everyone when MICROSERVICE_ADMIN_TOKEN is unset', async () => {
+    const saved = process.env.MICROSERVICE_ADMIN_TOKEN;
+    delete process.env.MICROSERVICE_ADMIN_TOKEN;
+    try {
+      const res = await patch(adminTokenHeaders());
+      expect(res.status).toBe(401);
+      expect(statusOf()).toBe(initial);
+    } finally {
+      process.env.MICROSERVICE_ADMIN_TOKEN = saved;
+    }
   });
 });
 
@@ -282,6 +234,7 @@ describe('fuzz: billingId validation (assertObjectId convention)', () => {
         call: () =>
           http(app)
             .patch(`/billings/${seg(id)}/status`)
+            .set(adminTokenHeaders())
             .send({ status: 'PAID' }),
       },
       {
@@ -297,6 +250,7 @@ describe('fuzz: billingId validation (assertObjectId convention)', () => {
         call: () =>
           http(app)
             .post(`/admin/billings/${seg(id)}/approve`)
+            .set(adminTokenHeaders())
             .send({}),
       },
       {
@@ -304,6 +258,7 @@ describe('fuzz: billingId validation (assertObjectId convention)', () => {
         call: () =>
           http(app)
             .post(`/admin/billings/${seg(id)}/reject`)
+            .set(adminTokenHeaders())
             .send({ reason: 'no' }),
       },
     ] as const;
