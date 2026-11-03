@@ -26,8 +26,6 @@ import type { CurrentUser } from '../graphql/context/microserviceTokenSdk';
 import { errorMessage, errorStack } from '../utils/errorUtils';
 import { successResponse } from '../utils/responseUtils';
 
-const DEFAULT_TEMP_ADMIN_ID = '00000000-0000-4000-8000-000000000999';
-
 const AUTHORIZATION_HEADER = {
   name: 'authorization',
   required: true,
@@ -495,16 +493,14 @@ export class AdminBillingController {
       throw new BadRequestException('adminId must be a non-empty string');
     }
 
-    const resolvedAdminId = adminId ?? DEFAULT_TEMP_ADMIN_ID;
-
     this.logger.log(
-      `approve start billingId=${billingId} adminId=${resolvedAdminId}`,
+      `approve start billingId=${billingId} adminId=${adminId ?? 'none'}`,
     );
 
     try {
       const billing = await this.billingService.approveRequest(
         billingId,
-        resolvedAdminId,
+        adminId,
       );
 
       this.logger.log(`approve success billingId=${billingId}`);
@@ -516,7 +512,7 @@ export class AdminBillingController {
       );
     } catch (error) {
       this.logger.error(
-        `approve failed billingId=${billingId} adminId=${resolvedAdminId}: ${errorMessage(error)}`,
+        `approve failed billingId=${billingId} adminId=${adminId ?? 'none'}: ${errorMessage(error)}`,
         errorStack(error),
       );
 

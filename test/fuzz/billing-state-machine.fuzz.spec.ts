@@ -14,7 +14,7 @@ import {
   dataViolations,
   describeWorld,
   makeApprovedEvent,
-  makeMedusaPlan,
+  makeCatalogPlan,
   paymentRows,
   seedSubscription,
   silenceLogs,
@@ -45,7 +45,7 @@ const STRANGER = 'user-stranger';
 const SUB = 'sub-1';
 
 const PLANS = {
-  current: makeMedusaPlan({
+  current: makeCatalogPlan({
     id: 'plan-a',
     tier: 'Standard',
     price: 20,
@@ -53,7 +53,7 @@ const PLANS = {
     billingCycle: 'MONTHLY',
     userRole: 'GARAGE',
   }),
-  other: makeMedusaPlan({
+  other: makeCatalogPlan({
     id: 'plan-b',
     tier: 'Pro',
     price: 50,
@@ -61,7 +61,7 @@ const PLANS = {
     billingCycle: 'YEARLY',
     userRole: 'GARAGE',
   }),
-  restricted: makeMedusaPlan({
+  restricted: makeCatalogPlan({
     id: 'plan-supplier',
     tier: 'Starter',
     price: 10,
@@ -575,7 +575,7 @@ async function runSequence(
 ): Promise<void> {
   const world = createWorld({ yields: options.yields });
   try {
-    world.medusa.respondWithPlans(Object.values(PLANS));
+    world.planApi.respondWithPlans(Object.values(PLANS));
     const event = await seedSubscription(world, {
       subscriptionId: SUB,
       userId: OWNER,
@@ -649,7 +649,7 @@ describe('fuzz: billing lifecycle state machine', () => {
         async (initialTokens, cycles) => {
           const world = createWorld();
           try {
-            world.medusa.respondWithPlans(Object.values(PLANS));
+            world.planApi.respondWithPlans(Object.values(PLANS));
             await seedSubscription(world, {
               subscriptionId: SUB,
               userId: OWNER,

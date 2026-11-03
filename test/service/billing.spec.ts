@@ -11,7 +11,7 @@ import { BillingRepository } from '../../src/repository/billing';
 import { RabbitMQService } from '../../src/utils/rabbitmqUtils';
 import { RedisService } from '../../src/utils/redisUtils';
 import { BillingService } from '../../src/service/billing';
-import { MedusaPlanService } from '../../src/service/medusaPlan';
+import { PlanService } from '../../src/service/plan';
 import { PaymentService } from '../../src/service/payment';
 
 describe('BillingService', () => {
@@ -19,7 +19,7 @@ describe('BillingService', () => {
   let billingRepository: jest.Mocked<BillingRepository>;
   let redisService: jest.Mocked<RedisService>;
   let rabbitMQService: jest.Mocked<RabbitMQService>;
-  let medusaPlanService: jest.Mocked<MedusaPlanService>;
+  let planService: jest.Mocked<PlanService>;
   let paymentService: jest.Mocked<PaymentService>;
 
   const baseBilling: Billing = {
@@ -65,9 +65,9 @@ describe('BillingService', () => {
       subscribe: jest.fn(),
     } as unknown as jest.Mocked<RabbitMQService>;
 
-    medusaPlanService = {
+    planService = {
       getPlan: jest.fn(),
-    } as unknown as jest.Mocked<MedusaPlanService>;
+    } as unknown as jest.Mocked<PlanService>;
 
     paymentService = {
       findLatestForBilling: jest.fn(),
@@ -78,7 +78,7 @@ describe('BillingService', () => {
       billingRepository,
       redisService,
       rabbitMQService,
-      medusaPlanService,
+      planService,
       paymentService,
     );
   });
@@ -218,7 +218,7 @@ describe('BillingService', () => {
       billingRepository.findPendingRequestBySubscriptionId.mockResolvedValue(
         undefined,
       );
-      medusaPlanService.getPlan.mockResolvedValue({
+      planService.getPlan.mockResolvedValue({
         id: 'plan-1',
         tier: 'Standard',
         price: 20,
@@ -309,17 +309,17 @@ describe('BillingService', () => {
       await expect(service.requestRenewal('user-1', 'sub-1')).rejects.toThrow(
         new BadRequestException('Subscription snapshot is missing a plan id'),
       );
-      expect(medusaPlanService.getPlan).not.toHaveBeenCalled();
+      expect(planService.getPlan).not.toHaveBeenCalled();
     });
 
-    it('propagates NotFoundException from MedusaPlanService when the snapshot plan no longer exists', async () => {
+    it('propagates NotFoundException from PlanService when the snapshot plan no longer exists', async () => {
       billingRepository.findLatestBySubscriptionId.mockResolvedValue(
         baseBilling,
       );
       billingRepository.findPendingRequestBySubscriptionId.mockResolvedValue(
         undefined,
       );
-      medusaPlanService.getPlan.mockRejectedValue(
+      planService.getPlan.mockRejectedValue(
         new NotFoundException('Plan with id plan-1 not found'),
       );
 
@@ -339,7 +339,7 @@ describe('BillingService', () => {
       billingRepository.findPendingRequestBySubscriptionId.mockResolvedValue(
         undefined,
       );
-      medusaPlanService.getPlan.mockResolvedValue({
+      planService.getPlan.mockResolvedValue({
         id: 'plan-2',
         tier: 'Pro',
         price: 40,
@@ -409,14 +409,14 @@ describe('BillingService', () => {
       ).rejects.toThrow(BadRequestException);
     });
 
-    it('propagates ForbiddenException from MedusaPlanService when the plan is role-restricted', async () => {
+    it('propagates ForbiddenException from PlanService when the plan is role-restricted', async () => {
       billingRepository.findLatestBySubscriptionId.mockResolvedValue(
         baseBilling,
       );
       billingRepository.findPendingRequestBySubscriptionId.mockResolvedValue(
         undefined,
       );
-      medusaPlanService.getPlan.mockRejectedValue(
+      planService.getPlan.mockRejectedValue(
         new ForbiddenException('Plan is not available for this user role'),
       );
 
@@ -835,7 +835,7 @@ describe('BillingService', () => {
       billingRepository.findPendingRequestBySubscriptionId.mockResolvedValue(
         undefined,
       );
-      medusaPlanService.getPlan.mockResolvedValue({
+      planService.getPlan.mockResolvedValue({
         id: 'plan-1',
         tier: 'Standard',
         price: 20,

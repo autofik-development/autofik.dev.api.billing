@@ -14,7 +14,7 @@ import {
   createWorld,
   gatewayHeaders,
   http,
-  makeMedusaPlan,
+  makeCatalogPlan,
   paymentRows,
   seedSubscription,
   silenceLogs,
@@ -225,8 +225,8 @@ describe('receipt upload over HTTP (what the phone actually does)', () => {
   beforeEach(async () => {
     world = createWorld();
     app = await createHttpApp(world);
-    world.medusa.respondWithPlans([
-      makeMedusaPlan({ id: 'plan-a', userRole: 'GARAGE' }),
+    world.planApi.respondWithPlans([
+      makeCatalogPlan({ id: 'plan-a', userRole: 'GARAGE' }),
     ]);
     await seedSubscription(world, {
       subscriptionId: 'sub-1',
@@ -387,8 +387,8 @@ describe('receipt upload over HTTP (what the phone actually does)', () => {
           const w = createWorld();
           const a = await createHttpApp(w);
           try {
-            w.medusa.respondWithPlans([
-              makeMedusaPlan({ id: 'plan-a', userRole: 'GARAGE' }),
+            w.planApi.respondWithPlans([
+              makeCatalogPlan({ id: 'plan-a', userRole: 'GARAGE' }),
             ]);
             await seedSubscription(w, {
               subscriptionId: 'sub-1',

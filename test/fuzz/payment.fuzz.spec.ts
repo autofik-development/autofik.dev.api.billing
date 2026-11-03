@@ -17,7 +17,7 @@ import {
   dataViolations,
   gatewayHeaders,
   http,
-  makeMedusaPlan,
+  makeCatalogPlan,
   paymentRows,
   seedSubscription,
   silenceLogs,
@@ -35,8 +35,8 @@ const ownerHeaders = () => gatewayHeaders(validGatewayUser(OWNER));
 const strangerHeaders = () => gatewayHeaders(validGatewayUser(STRANGER));
 
 async function pendingRenewal(world: World): Promise<string> {
-  world.medusa.respondWithPlans([
-    makeMedusaPlan({ id: 'plan-a', userRole: 'GARAGE' }),
+  world.planApi.respondWithPlans([
+    makeCatalogPlan({ id: 'plan-a', userRole: 'GARAGE' }),
   ]);
   await seedSubscription(world, {
     subscriptionId: 'sub-1',

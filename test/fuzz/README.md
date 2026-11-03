@@ -25,7 +25,7 @@ counterexample (for state-machine tests, also the operation sequence and a dump 
 | `billing-state-machine.fuzz.spec.ts` | random renew / change-plan / pay / approve / reject / cancel / expire / duplicate-event sequences checked against a model; token-balance chain |
 | `payment.fuzz.spec.ts` | receipt metadata + multipart fuzzing, ownership, S3 failure, S3 key safety, admin approve/reject fuzzing |
 | `subscription-event.fuzz.spec.ts` | malformed RabbitMQ payloads (decoded and raw bytes), duplicate events |
-| `medusa-plan.fuzz.spec.ts` | arbitrary catalogs, every upstream status, network failure, stall/timeout, no partial mutation |
+| `plan.fuzz.spec.ts` | arbitrary catalogs, every upstream status, network failure, stall/timeout, no partial mutation |
 | `expiry.fuzz.spec.ts` | expiry eligibility and boundary (`expAt == now`), idempotent re-runs, failure isolation, interval wiring |
 | `cache.fuzz.spec.ts` | corrupt / stale cache entries, Redis outage, invalidation for every id spelling |
 | `idempotency.fuzz.spec.ts` | sequential replays and **concurrent** duplicates (seeded interleavings) |
@@ -46,7 +46,7 @@ counterexample (for state-machine tests, also the operation sequence and a dump 
 | 6 | Races (read-check-write): concurrent approvals double-credited tokens and published twice; double-tapped renew / change-plan made 2 pending requests; double cancel; concurrent duplicate events made 2 rows; approve vs reject could both succeed | in-process `KeyedMutex` per subscription / billing |
 | 7 | Redis problems failed requests, even *after* the DB write committed (approval returned 500 and its event was never published); corrupt cache values caused 500/403; an UPPERCASE ObjectId evicted a different key than the lowercase one, leaving a stale entry for 60 s | best-effort cache helpers, shape check, lowercase keys |
 | 8 | `user-context` with wrong-typed fields (`TokenStatus: 1`, `role: []`) → TypeError → 500; non-string / blank `uuid` accepted as a caller id | type-checked in `MicroserviceTokenSdk` |
-| 9 | Medusa: `null`/odd bodies → TypeError 500; negative / NaN price or negative token credit copied into billing rows; no timeout (a stalled Medusa hung the request forever); non-string currency crashed | structure checks, `assertUsablePlan` (503), `MEDUSA_TIMEOUT_MS` (default 10 s) |
+| 9 | Medusa: `null`/odd bodies → TypeError 500; negative / NaN price or negative token credit copied into billing rows; no timeout (a stalled Medusa hung the request forever); non-string currency crashed | structure checks, `assertUsablePlan` (503), `PLAN_SERVICE_TIMEOUT_MS` (default 10 s) |
 | 10 | `reject`/`cancel` accepted a missing reason (push said "rejected: undefined"); `adminId` of any type was published as `approvedBy`; `PATCH …/status` wrote any string; repeated `?userId=` was forwarded to the query | validated (400) |
 | 12 | Receipt uploads had no size or type limit (any file, any size, buffered in memory) | `src/utils/receiptValidation.ts`: content-sniffed JPEG / PNG / WebP / HEIC-HEIF / PDF, 15 MB cap (multer cuts off oversize with 413), stored under the detected type + extension. The declared MIME type and filename are ignored on purpose, because phones send `application/octet-stream`, `image/jpg`, or a HEIC labelled as JPEG |
 | 11 | S3 receipt key kept the whole client-chosen extension (thousands of chars) | only `.[a-z0-9]{1,16}` is kept |

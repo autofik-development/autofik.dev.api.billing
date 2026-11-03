@@ -14,7 +14,7 @@ import {
   gatewayHeaders,
   makeApprovedEvent,
   http,
-  makeMedusaPlan,
+  makeCatalogPlan,
   paymentRows,
   seedSubscription,
   silenceLogs,
@@ -36,12 +36,12 @@ const OWNER = 'user-owner';
 const SUB = 'sub-1';
 const OID = '507f1f77bcf86cd799439011';
 
-const PLAN_A = makeMedusaPlan({
+const PLAN_A = makeCatalogPlan({
   id: 'plan-a',
   tokenCredit: 100,
   userRole: 'GARAGE',
 });
-const PLAN_B = makeMedusaPlan({
+const PLAN_B = makeCatalogPlan({
   id: 'plan-b',
   tokenCredit: 600,
   userRole: 'GARAGE',
@@ -49,7 +49,7 @@ const PLAN_B = makeMedusaPlan({
 
 async function worldWithRequest(withPayment = true) {
   const world = createWorld({ yields: [0] });
-  world.medusa.respondWithPlans([PLAN_A, PLAN_B]);
+  world.planApi.respondWithPlans([PLAN_A, PLAN_B]);
   await seedSubscription(world, {
     subscriptionId: SUB,
     userId: OWNER,
@@ -294,7 +294,7 @@ describe('regression: expiry job', () => {
   });
 });
 
-describe('regression: Medusa plan lookup', () => {
+describe('regression: plan service lookup', () => {
   // Before: TypeError "Cannot read properties of null (reading 'data')" => HTTP 500.
   it.each([
     [null],
@@ -305,8 +305,8 @@ describe('regression: Medusa plan lookup', () => {
   ])('survives catalog body %j', async (body) => {
     const world = createWorld();
     try {
-      world.medusa.next = { status: 200, body };
-      expect(await statusOf(world.medusaService.getPlan('p1'))).toBe(404);
+      world.planApi.next = { status: 200, body };
+      expect(await statusOf(world.planService.getPlan('p1'))).toBe(404);
     } finally {
       world.dispose();
     }
@@ -318,26 +318,26 @@ describe('regression: Medusa plan lookup', () => {
     async (bad) => {
       const world = createWorld();
       try {
-        world.medusa.respondWithPlans([
-          makeMedusaPlan({ id: 'p1', ...(bad as Record<string, unknown>) }),
+        world.planApi.respondWithPlans([
+          makeCatalogPlan({ id: 'p1', ...(bad as Record<string, unknown>) }),
         ]);
-        expect(await statusOf(world.medusaService.getPlan('p1'))).toBe(503);
+        expect(await statusOf(world.planService.getPlan('p1'))).toBe(503);
       } finally {
         world.dispose();
       }
     },
   );
 
-  // Before: a stalled Medusa left the request pending forever.
-  it('times out a stalled Medusa with 503', async () => {
+  // Before: a stalled plan service left the request pending forever.
+  it('times out a stalled plan service with 503', async () => {
     jest.useFakeTimers();
     const world = createWorld();
     try {
-      world.medusa.next = 'hang';
-      const pending = statusOf(world.medusaService.getPlan('p1'));
+      world.planApi.next = 'hang';
+      const pending = statusOf(world.planService.getPlan('p1'));
       await jest.advanceTimersByTimeAsync(60_000);
       expect(await pending).toBe(503);
-      expect(world.medusa.signals[0]).toBeDefined();
+      expect(world.planApi.signals[0]).toBeDefined();
     } finally {
       jest.useRealTimers();
       world.dispose();
@@ -348,10 +348,10 @@ describe('regression: Medusa plan lookup', () => {
   it('ignores a non-string currency instead of crashing', async () => {
     const world = createWorld();
     try {
-      world.medusa.respondWithPlans([
-        makeMedusaPlan({ id: 'p1', currency: 7 as unknown as string }),
+      world.planApi.respondWithPlans([
+        makeCatalogPlan({ id: 'p1', currency: 7 as unknown as string }),
       ]);
-      const plan = await world.medusaService.getPlan('p1');
+      const plan = await world.planService.getPlan('p1');
       expect(plan.currency).toBeUndefined();
     } finally {
       world.dispose();
@@ -435,7 +435,7 @@ describe('regression: concurrency', () => {
   it('double-tapped renew creates one pending request', async () => {
     const world = createWorld({ yields: [0] });
     try {
-      world.medusa.respondWithPlans([PLAN_A]);
+      world.planApi.respondWithPlans([PLAN_A]);
       await seedSubscription(world, {
         subscriptionId: SUB,
         userId: OWNER,

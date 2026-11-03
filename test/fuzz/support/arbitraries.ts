@@ -495,9 +495,9 @@ export const transactionHashArb: fc.Arbitrary<unknown> = fc.oneof(
   { weight: 1, arbitrary: fc.constantFrom(undefined, '', ' ', 'dup-hash') },
 );
 
-// --- Medusa --------------------------------------------------------------------------
+// --- Plan service ------------------------------------------------------------------
 
-export const medusaPlanArb: fc.Arbitrary<Record<string, unknown>> = fc
+export const catalogPlanArb: fc.Arbitrary<Record<string, unknown>> = fc
   .record(
     {
       id: safeNameArb,

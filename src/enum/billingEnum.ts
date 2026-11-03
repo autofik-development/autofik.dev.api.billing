@@ -6,7 +6,15 @@ export type BillingStatus =
   | 'REFUNDED'
   | 'EXPIRED';
 
-export type PlanTier = 'Free' | 'Starter' | 'Standard' | 'Pro';
+export type PlanTier =
+  | 'Free'
+  | 'Starter'
+  | 'Standard'
+  | 'Pro'
+  | 'Active'
+  | 'Unlimited'
+  | 'Basic'
+  | 'Premium';
 
 export type BillingCycle = 'MONTHLY' | 'YEARLY';
 
