@@ -35,7 +35,7 @@ import { assertObjectId } from '../utils/mongoUtils';
 import { RabbitMQService } from '../utils/rabbitmqUtils';
 import { RedisService } from '../utils/redisUtils';
 import { OneSignalService } from '../utils/oneSignalUtils';
-import { MedusaPlanService } from './medusaPlan';
+import { PlanService } from './plan';
 import { PaymentService } from './payment';
 
 const CACHE_TTL_SECONDS = 60;
@@ -58,7 +58,7 @@ export class BillingService implements OnModuleInit, OnModuleDestroy {
     private readonly billingRepository: BillingRepository,
     private readonly redisService: RedisService,
     private readonly rabbitMQService: RabbitMQService,
-    private readonly medusaPlanService: MedusaPlanService,
+    private readonly planService: PlanService,
     private readonly paymentService: PaymentService,
     private readonly oneSignalService: OneSignalService,
   ) {}
@@ -257,7 +257,7 @@ export class BillingService implements OnModuleInit, OnModuleDestroy {
       );
     }
 
-    const plan = await this.medusaPlanService.getPlan(snapshot.planId);
+    const plan = await this.planService.getPlan(snapshot.planId);
 
     const baseDate =
       snapshot.expAt && new Date(snapshot.expAt).getTime() > Date.now()
@@ -311,7 +311,7 @@ export class BillingService implements OnModuleInit, OnModuleDestroy {
       );
     }
 
-    const plan = await this.medusaPlanService.getPlan(planId, userRole);
+    const plan = await this.planService.getPlan(planId, userRole);
 
     const stillWithinCycle = new Date(snapshot.expAt).getTime() > Date.now();
     const expAt = stillWithinCycle

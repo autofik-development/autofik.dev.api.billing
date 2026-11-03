@@ -3,7 +3,7 @@ import { HttpException } from '@nestjs/common';
 import fc from 'fast-check';
 import {
   hostileStringArb,
-  medusaPlanArb,
+  catalogPlanArb,
   roleArb,
   safeNameArb,
 } from './support/arbitraries';
@@ -11,7 +11,7 @@ import { assertProperty } from './support/fuzzConfig';
 import {
   billingRows,
   createWorld,
-  makeMedusaPlan,
+  makeCatalogPlan,
   seedSubscription,
   silenceLogs,
   World,
@@ -47,7 +47,7 @@ function planViolations(plan: any): string[] {
 async function lookup(world: World, planId: string, role?: string) {
   try {
     return {
-      plan: await world.medusaService.getPlan(planId, role),
+      plan: await world.planService.getPlan(planId, role),
       error: undefined,
     };
   } catch (error) {
@@ -55,7 +55,7 @@ async function lookup(world: World, planId: string, role?: string) {
   }
 }
 
-describe('fuzz: MedusaPlanService.getPlan', () => {
+describe('fuzz: PlanService.getPlan', () => {
   let world: World;
   beforeEach(() => {
     world = createWorld();
@@ -64,13 +64,13 @@ describe('fuzz: MedusaPlanService.getPlan', () => {
 
   it('returns a plan that is safe to persist, or fails with a controlled 4xx/503 - for any catalog content', async () => {
     await assertProperty(
-      'medusa: arbitrary plan catalogs',
+      'plan service: arbitrary plan catalogs',
       fc.asyncProperty(
-        fc.array(medusaPlanArb, { minLength: 1, maxLength: 4 }),
+        fc.array(catalogPlanArb, { minLength: 1, maxLength: 4 }),
         fc.nat(3),
         fc.option(roleArb, { nil: undefined }),
         async (plans, pick, role) => {
-          world.medusa.respondWithPlans(plans);
+          world.planApi.respondWithPlans(plans);
           const wanted = plans[pick % plans.length];
           const { plan, error } = await lookup(world, String(wanted.id), role);
           if (error) {
@@ -98,7 +98,7 @@ describe('fuzz: MedusaPlanService.getPlan', () => {
 
   it('enforces role restrictions for every spelling of the restriction', async () => {
     await assertProperty(
-      'medusa: role restriction',
+      'plan service: role restriction',
       fc.asyncProperty(
         fc.constantFrom(
           'GARAGE',
@@ -110,8 +110,8 @@ describe('fuzz: MedusaPlanService.getPlan', () => {
         ),
         fc.constantFrom('GARAGE', 'SUPPLIER', 'DRIVER', 'ADMIN', undefined),
         async (restriction, caller) => {
-          world.medusa.respondWithPlans([
-            makeMedusaPlan({ id: 'p1', userRole: restriction }),
+          world.planApi.respondWithPlans([
+            makeCatalogPlan({ id: 'p1', userRole: restriction }),
           ]);
           const { plan, error } = await lookup(world, 'p1', caller);
           const allowed =
@@ -163,7 +163,7 @@ describe('fuzz: MedusaPlanService.getPlan', () => {
       },
     ];
     for (const body of bodies) {
-      world.medusa.next = { status: 200, body };
+      world.planApi.next = { status: 200, body };
       const { plan, error } = await lookup(world, 'p1');
       if (error && !(error instanceof HttpException)) {
         throw new Error(
@@ -186,7 +186,7 @@ describe('fuzz: MedusaPlanService.getPlan', () => {
       '\u0000',
       'x'.repeat(50_000),
     ]) {
-      world.medusa.next = { status: 200, text };
+      world.planApi.next = { status: 200, text };
       const { error } = await lookup(world, 'p1');
       if (error && !(error instanceof HttpException))
         throw new Error(
@@ -197,12 +197,12 @@ describe('fuzz: MedusaPlanService.getPlan', () => {
 
   it('maps every upstream HTTP status to a controlled error', async () => {
     await assertProperty(
-      'medusa: upstream status codes',
+      'plan service: upstream status codes',
       fc.asyncProperty(
         fc.integer({ min: 100, max: 599 }),
         fc.option(hostileStringArb, { nil: undefined }),
         async (status, message) => {
-          world.medusa.next = {
+          world.planApi.next = {
             status,
             body: message === undefined ? {} : { message },
           };
@@ -227,16 +227,16 @@ describe('fuzz: MedusaPlanService.getPlan', () => {
   });
 
   it('turns network failure into 503', async () => {
-    world.medusa.next = 'network-error';
+    world.planApi.next = 'network-error';
     const { error } = await lookup(world, 'p1');
     expect((error as HttpException).getStatus()).toBe(503);
   });
 
-  it('gives up on a stalled Medusa instead of hanging the request forever', async () => {
+  it('gives up on a stalled plan service instead of hanging the request forever', async () => {
     jest.useFakeTimers();
     try {
-      world.medusa.next = 'hang';
-      const outcome = world.medusaService.getPlan('p1').then(
+      world.planApi.next = 'hang';
+      const outcome = world.planService.getPlan('p1').then(
         () => 'resolved' as const,
         (error: unknown) => error,
       );
@@ -247,7 +247,7 @@ describe('fuzz: MedusaPlanService.getPlan', () => {
       ]);
       if (settled === 'STILL_PENDING') {
         throw new Error(
-          'getPlan is still pending 10 minutes after a stalled Medusa response (no timeout)',
+          'getPlan is still pending 10 minutes after a stalled plan service response (no timeout)',
         );
       }
       expect((settled as HttpException).getStatus()).toBe(503);
@@ -258,11 +258,11 @@ describe('fuzz: MedusaPlanService.getPlan', () => {
 
   it('blank, whitespace and unknown plan ids give 400 / 404', async () => {
     await assertProperty(
-      'medusa: plan id validation',
+      'plan service: plan id validation',
       fc.asyncProperty(
         fc.oneof(hostileStringArb, safeNameArb),
         async (planId) => {
-          world.medusa.respondWithPlans([makeMedusaPlan({ id: 'known' })]);
+          world.planApi.respondWithPlans([makeCatalogPlan({ id: 'known' })]);
           const { plan, error } = await lookup(world, planId);
           if (planId.trim() === '') {
             if (!(error instanceof HttpException) || error.getStatus() !== 400)
@@ -282,12 +282,12 @@ describe('fuzz: MedusaPlanService.getPlan', () => {
   });
 });
 
-describe('fuzz: billing requests when the Medusa lookup misbehaves', () => {
+describe('fuzz: billing requests when the plan lookup misbehaves', () => {
   it('never persists a billing row, publishes an event or mutates state when the plan lookup fails or returns garbage', async () => {
     await assertProperty(
-      'medusa: failed lookup => no partial mutation',
+      'plan service: failed lookup => no partial mutation',
       fc.asyncProperty(
-        medusaPlanArb,
+        catalogPlanArb,
         fc.oneof(
           fc.constant<'network-error'>('network-error'),
           fc
@@ -304,9 +304,9 @@ describe('fuzz: billing requests when the Medusa lookup misbehaves', () => {
         async (garbagePlan, failure, kind) => {
           const world = createWorld();
           try {
-            world.medusa.respondWithPlans([
-              makeMedusaPlan({ id: 'plan-a' }),
-              makeMedusaPlan({ id: 'plan-b' }),
+            world.planApi.respondWithPlans([
+              makeCatalogPlan({ id: 'plan-a' }),
+              makeCatalogPlan({ id: 'plan-b' }),
             ]);
             await seedSubscription(world, {
               subscriptionId: 'sub-1',
@@ -317,12 +317,12 @@ describe('fuzz: billing requests when the Medusa lookup misbehaves', () => {
             const publishedBefore = world.rabbit.published.length;
 
             if (failure === 'garbage-plan') {
-              world.medusa.respondWithPlans([
+              world.planApi.respondWithPlans([
                 { ...garbagePlan, id: 'plan-b' },
-                makeMedusaPlan({ id: 'plan-a' }),
+                makeCatalogPlan({ id: 'plan-a' }),
               ]);
             } else {
-              world.medusa.next = failure;
+              world.planApi.next = failure;
             }
 
             let succeeded = false;

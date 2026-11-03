@@ -18,7 +18,7 @@ import {
   dataViolations,
   gatewayHeaders,
   http,
-  makeMedusaPlan,
+  makeCatalogPlan,
   paymentRows,
   seedSubscription,
   seg,
@@ -43,9 +43,9 @@ describe('fuzz: HTTP response contract across every route', () => {
   beforeEach(async () => {
     world = createWorld();
     app = await createHttpApp(world);
-    world.medusa.respondWithPlans([
-      makeMedusaPlan({ id: 'plan-a', userRole: 'GARAGE' }),
-      makeMedusaPlan({ id: 'plan-b', tokenCredit: 600, userRole: 'GARAGE' }),
+    world.planApi.respondWithPlans([
+      makeCatalogPlan({ id: 'plan-a', userRole: 'GARAGE' }),
+      makeCatalogPlan({ id: 'plan-b', tokenCredit: 600, userRole: 'GARAGE' }),
     ]);
     await seedSubscription(world, {
       subscriptionId: 'sub-1',
@@ -318,8 +318,8 @@ describe('fuzz: HTTP response contract across every route', () => {
   it.failing(
     'PATCH status must not mark a pending renewal PAID without going through approval',
     async () => {
-      world.medusa.respondWithPlans([
-        makeMedusaPlan({ id: 'plan-a', tokenCredit: 100 }),
+      world.planApi.respondWithPlans([
+        makeCatalogPlan({ id: 'plan-a', tokenCredit: 100 }),
       ]);
       const request = await world.billingService.requestRenewal(OWNER, 'sub-1');
       const res = await http(app)

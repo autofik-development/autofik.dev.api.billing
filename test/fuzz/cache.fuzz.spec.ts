@@ -6,7 +6,7 @@ import { assertProperty } from './support/fuzzConfig';
 import {
   billingRows,
   createWorld,
-  makeMedusaPlan,
+  makeCatalogPlan,
   paymentRows,
   seedSubscription,
   silenceLogs,
@@ -24,8 +24,8 @@ async function worldWithPendingRequest(): Promise<{
   id: string;
 }> {
   const world = createWorld();
-  world.medusa.respondWithPlans([
-    makeMedusaPlan({ id: 'plan-a', tokenCredit: 100 }),
+  world.planApi.respondWithPlans([
+    makeCatalogPlan({ id: 'plan-a', tokenCredit: 100 }),
   ]);
   await seedSubscription(world, {
     subscriptionId: SUB,

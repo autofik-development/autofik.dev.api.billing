@@ -6,17 +6,20 @@ import {
   NotFoundException,
   ServiceUnavailableException,
 } from '@nestjs/common';
-import { medusaConfig } from '../config/medusaConfig';
+import {
+  planServiceConfig,
+  PLAN_SERVICE_PLANS_PATH,
+} from '../config/planServiceConfig';
 import { Plan, PlanFeature } from '../entities/plan';
 import { BillingCycle, PlanTier, UserRole } from '../enum';
 import { errorMessage } from '../utils/errorUtils';
 
-type MedusaPlanFeature = {
+type CatalogPlanFeature = {
   feature?: string;
   displayOrder?: number;
 };
 
-type MedusaPlan = {
+type CatalogPlan = {
   id: string;
   key?: string;
   slug?: string;
@@ -36,14 +39,14 @@ type MedusaPlan = {
   qr_image?: string | null;
   deepLink?: string;
   deep_link?: string | null;
-  features?: MedusaPlanFeature[] | { items?: string[] };
+  features?: CatalogPlanFeature[] | { items?: string[] };
   metadata?: Record<string, unknown> | null;
 };
 
 @Injectable()
-export class MedusaPlanService {
-  private readonly logger = new Logger(MedusaPlanService.name);
-  private readonly config = medusaConfig();
+export class PlanService {
+  private readonly logger = new Logger(PlanService.name);
+  private readonly config = planServiceConfig();
 
   async getPlan(planId: string, userRole?: UserRole): Promise<Plan> {
     const normalizedPlanId = planId?.trim();
@@ -52,18 +55,18 @@ export class MedusaPlanService {
       throw new BadRequestException('planId is required');
     }
 
-    const medusaPlan = (await this.getMedusaPlans()).find(
+    const catalogPlan = (await this.getCatalogPlans()).find(
       (candidate) =>
         candidate.id === normalizedPlanId ||
         candidate.key === normalizedPlanId ||
         candidate.slug === normalizedPlanId,
     );
 
-    if (!medusaPlan) {
+    if (!catalogPlan) {
       throw new NotFoundException(`Plan with id ${normalizedPlanId} not found`);
     }
 
-    const plan = this.toPlan(medusaPlan);
+    const plan = this.toPlan(catalogPlan);
     this.assertUsablePlan(plan);
 
     if (userRole && plan.userRole && plan.userRole !== userRole) {
@@ -73,18 +76,18 @@ export class MedusaPlanService {
     return plan;
   }
 
-  private async getMedusaPlans(): Promise<MedusaPlan[]> {
+  private async getCatalogPlans(): Promise<CatalogPlan[]> {
     const response = await this.fetchJson<{
-      plans?: MedusaPlan[];
-      data?: { plans?: MedusaPlan[] };
-    }>('/store/plans');
+      plans?: CatalogPlan[];
+      data?: { plans?: CatalogPlan[] };
+    }>(PLAN_SERVICE_PLANS_PATH);
 
     const plans = response?.data?.plans ?? response?.plans;
 
     // Anything that is not a list of plan objects is an unusable catalog.
     return Array.isArray(plans)
       ? plans.filter(
-          (candidate): candidate is MedusaPlan =>
+          (candidate): candidate is CatalogPlan =>
             candidate !== null && typeof candidate === 'object',
         )
       : [];
@@ -103,11 +106,11 @@ export class MedusaPlanService {
 
     if (!usable) {
       this.logger.error(
-        `Medusa returned an unusable plan id=${String(plan.id)} price=${String(plan.price)} tokenCredit=${String(plan.tokenCredit)}`,
+        `Plan service returned an unusable plan id=${String(plan.id)} price=${String(plan.price)} tokenCredit=${String(plan.tokenCredit)}`,
       );
 
       throw new ServiceUnavailableException(
-        'Medusa plan service returned an invalid plan',
+        'Plan service returned an invalid plan',
       );
     }
   }
@@ -127,22 +130,25 @@ export class MedusaPlanService {
     let response: Response;
     let bodyText: string;
 
+    if (!this.config.baseUrl) {
+      this.logger.error('PLAN_SERVICE_URL is not set; plans cannot be read');
+      throw new ServiceUnavailableException('Plan service is not configured');
+    }
+
     try {
       response = await fetch(`${this.config.baseUrl}${path}`, {
         headers: {
-          'x-publishable-api-key': this.config.publishableKey,
+          'X-Service-Key': this.config.serviceKey,
         },
         signal,
       });
       bodyText = await response.text();
     } catch (error) {
       this.logger.error(
-        `Medusa request failed path=${path}: ${errorMessage(error)}`,
+        `Plan service request failed path=${path}: ${errorMessage(error)}`,
       );
 
-      throw new ServiceUnavailableException(
-        'Medusa plan service is unavailable',
-      );
+      throw new ServiceUnavailableException('Plan service is unavailable');
     }
 
     const body = this.parseJsonBody(bodyText);
@@ -150,27 +156,27 @@ export class MedusaPlanService {
 
     if (response.status === 400) {
       this.logger.warn(
-        `Medusa request rejected path=${path}: ${message ?? 'no message'}`,
+        `Plan service request rejected path=${path}: ${message ?? 'no message'}`,
       );
 
       throw new BadRequestException(
-        message ?? `Medusa plan service rejected request ${path}`,
+        message ?? `Plan service rejected request ${path}`,
       );
     }
 
     if (response.status === 404) {
-      this.logger.warn(`Medusa resource not found path=${path}`);
+      this.logger.warn(`Plan service resource not found path=${path}`);
 
       throw new NotFoundException(message ?? 'Plan not found');
     }
 
     if (!response.ok) {
       this.logger.error(
-        `Medusa request failed path=${path} status=${response.status}: ${message ?? 'no message'}`,
+        `Plan service request failed path=${path} status=${response.status}: ${message ?? 'no message'}`,
       );
 
       throw new ServiceUnavailableException(
-        message ?? `Medusa plan service returned ${response.status}`,
+        message ?? `Plan service returned ${response.status}`,
       );
     }
 
@@ -204,7 +210,7 @@ export class MedusaPlanService {
     return typeof error === 'string' ? error : undefined;
   }
 
-  private toPlan(plan: MedusaPlan): Plan {
+  private toPlan(plan: CatalogPlan): Plan {
     const metadata = plan.metadata ?? {};
 
     return {
@@ -234,9 +240,9 @@ export class MedusaPlanService {
   }
 
   private toFeatures(
-    features?: MedusaPlanFeature[] | { items?: string[] },
+    features?: CatalogPlanFeature[] | { items?: string[] },
   ): PlanFeature[] | undefined {
-    // Medusa returns `{ items: string[] }`; the object array is a legacy shape.
+    // The plan service returns `{ items: string[] }`; the object array is a legacy shape.
     if (!Array.isArray(features)) {
       const items = features?.items;
 
@@ -253,7 +259,7 @@ export class MedusaPlanService {
 
     const mapped = features
       .filter(
-        (entry): entry is MedusaPlanFeature & { feature: string } =>
+        (entry): entry is CatalogPlanFeature & { feature: string } =>
           typeof entry?.feature === 'string',
       )
       .map((entry, index) => ({

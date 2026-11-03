@@ -17,7 +17,7 @@ import { BillingEntity, PaymentTransactionEntity } from './entities';
 import { MicroserviceTokenSdk } from './graphql/context/microserviceTokenSdk';
 import { AuthMiddleware } from './middleware/authMiddleware';
 import { BillingRepository, PaymentRepository } from './repository';
-import { BillingService, MedusaPlanService, PaymentService } from './service';
+import { BillingService, PlanService, PaymentService } from './service';
 import { RabbitMQModule } from './utils/rabbitmq.module';
 import { RedisModule } from './utils/redis.module';
 import { NotificationModule } from './utils/notification.module';
@@ -40,7 +40,7 @@ import { S3Service } from './utils/s3Utils';
   providers: [
     BillingRepository,
     BillingService,
-    MedusaPlanService,
+    PlanService,
     MicroserviceTokenSdk,
     PaymentRepository,
     PaymentService,

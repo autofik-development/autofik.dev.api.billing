@@ -1,3 +1,3 @@
 export * from './billing';
-export * from './medusaPlan';
+export * from './plan';
 export * from './payment';

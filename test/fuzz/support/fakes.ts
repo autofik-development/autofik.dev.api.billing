@@ -4,7 +4,7 @@ import type { UploadableFile } from '../../../src/utils/s3Utils';
 /**
  * In-memory stand-ins for every external dependency. Nothing here opens a
  * socket: the fuzz suite can never touch MongoDB, Redis, RabbitMQ, S3,
- * OneSignal or Medusa.
+ * OneSignal or the plan service.
  *
  * The REAL BillingRepository / PaymentRepository run on top of
  * FakeMongoCollection, so their query + mapping code is exercised too.
@@ -259,8 +259,8 @@ export interface FakeResponseInit {
   text?: string;
 }
 
-/** Controllable stand-in for global fetch, used for the Medusa catalog. */
-export class FakeMedusa {
+/** Controllable stand-in for global fetch, used for the plan service catalog. */
+export class FakePlanService {
   readonly requests: string[] = [];
   /** What the next /store/plans call returns. */
   next: FakeResponseInit | 'network-error' | 'hang' = { body: { plans: [] } };

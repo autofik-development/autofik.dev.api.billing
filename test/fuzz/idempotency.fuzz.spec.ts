@@ -11,7 +11,7 @@ import {
   createWorld,
   dataViolations,
   describeWorld,
-  makeMedusaPlan,
+  makeCatalogPlan,
   paymentRows,
   seedSubscription,
   silenceLogs,
@@ -32,7 +32,7 @@ const OWNER = 'user-owner';
 const SUB = 'sub-1';
 
 const PLANS = [
-  makeMedusaPlan({
+  makeCatalogPlan({
     id: 'plan-a',
     tier: 'Standard',
     price: 20,
@@ -40,7 +40,7 @@ const PLANS = [
     billingCycle: 'MONTHLY',
     userRole: 'GARAGE',
   }),
-  makeMedusaPlan({
+  makeCatalogPlan({
     id: 'plan-b',
     tier: 'Pro',
     price: 50,
@@ -57,7 +57,7 @@ async function freshWorld(
   initialTokens = 100,
 ): Promise<World> {
   const world = createWorld({ yields });
-  world.medusa.respondWithPlans(PLANS);
+  world.planApi.respondWithPlans(PLANS);
   await seedSubscription(world, {
     subscriptionId: SUB,
     userId: OWNER,

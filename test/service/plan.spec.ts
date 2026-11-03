@@ -4,7 +4,7 @@ import {
   NotFoundException,
   ServiceUnavailableException,
 } from '@nestjs/common';
-import { MedusaPlanService } from '../../src/service/medusaPlan';
+import { PlanService } from '../../src/service/plan';
 
 function jsonResponse(status: number, body: unknown): Response {
   return {
@@ -14,12 +14,14 @@ function jsonResponse(status: number, body: unknown): Response {
   } as unknown as Response;
 }
 
-describe('MedusaPlanService', () => {
-  let service: MedusaPlanService;
+describe('PlanService', () => {
+  let service: PlanService;
   let fetchMock: jest.Mock;
 
   beforeEach(() => {
-    service = new MedusaPlanService();
+    process.env.PLAN_SERVICE_URL = 'http://super-admin.test/';
+    process.env.PLAN_SERVICE_KEY = 'service-key-for-billing';
+    service = new PlanService();
     fetchMock = jest.fn();
     (global as unknown as { fetch: typeof fetch }).fetch =
       fetchMock as unknown as typeof fetch;
@@ -27,6 +29,35 @@ describe('MedusaPlanService', () => {
 
   afterEach(() => {
     jest.clearAllMocks();
+    delete process.env.PLAN_SERVICE_URL;
+    delete process.env.PLAN_SERVICE_KEY;
+  });
+
+  describe('plan service request', () => {
+    it('calls the super admin plan API with X-Service-Key from env', async () => {
+      fetchMock.mockResolvedValue(
+        jsonResponse(200, { plans: [{ id: 'plan-1', price: 10 }] }),
+      );
+
+      await service.getPlan('plan-1');
+
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+      expect(url).toBe('http://super-admin.test/api/admin/internal/plans');
+      expect(init.headers).toEqual({
+        'X-Service-Key': 'service-key-for-billing',
+      });
+    });
+
+    it('refuses with 503 and calls nothing when PLAN_SERVICE_URL is unset', async () => {
+      delete process.env.PLAN_SERVICE_URL;
+      const unconfigured = new PlanService();
+
+      await expect(unconfigured.getPlan('plan-1')).rejects.toThrow(
+        new ServiceUnavailableException('Plan service is not configured'),
+      );
+      expect(fetchMock).not.toHaveBeenCalled();
+    });
   });
 
   describe('getPlan', () => {
@@ -67,7 +98,7 @@ describe('MedusaPlanService', () => {
       });
     });
 
-    it('maps the flat camelCase shape Medusa actually returns', async () => {
+    it('maps the flat camelCase shape the plan service returns', async () => {
       fetchMock.mockResolvedValue(
         jsonResponse(200, {
           plans: [
@@ -115,7 +146,7 @@ describe('MedusaPlanService', () => {
       });
     });
 
-    it('unwraps the `data.plans` envelope Medusa returns', async () => {
+    it('unwraps the `data.plans` envelope the plan service returns', async () => {
       fetchMock.mockResolvedValue(
         jsonResponse(200, {
           status: 'success',
@@ -225,7 +256,7 @@ describe('MedusaPlanService', () => {
       });
     });
 
-    it('throws BadRequestException when Medusa returns 400', async () => {
+    it('throws BadRequestException when the plan service returns 400', async () => {
       fetchMock.mockResolvedValue(
         jsonResponse(400, { message: 'bad request' }),
       );
@@ -235,7 +266,7 @@ describe('MedusaPlanService', () => {
       );
     });
 
-    it('throws NotFoundException when Medusa returns 404', async () => {
+    it('throws NotFoundException when the plan service returns 404', async () => {
       fetchMock.mockResolvedValue(jsonResponse(404, {}));
 
       await expect(service.getPlan('plan-1')).rejects.toThrow(
@@ -285,7 +316,7 @@ describe('MedusaPlanService', () => {
       } as unknown as Response);
 
       await expect(service.getPlan('plan-1')).rejects.toThrow(
-        new ServiceUnavailableException('Medusa plan service returned 500'),
+        new ServiceUnavailableException('Plan service returned 500'),
       );
     });
 
@@ -334,16 +365,19 @@ describe('MedusaPlanService', () => {
       ['Unlimited', 'Unlimited'],
       ['Basic', 'Basic'],
       ['Premium', 'Premium'],
-    ])('maps %s tier across Customer, Mechanic, and Garage plans to %s', async (inputTier, expectedTier) => {
-      fetchMock.mockResolvedValue(
-        jsonResponse(200, {
-          plans: [{ id: 'plan-1', price: 10, tier: inputTier }],
-        }),
-      );
+    ])(
+      'maps %s tier across Customer, Mechanic, and Garage plans to %s',
+      async (inputTier, expectedTier) => {
+        fetchMock.mockResolvedValue(
+          jsonResponse(200, {
+            plans: [{ id: 'plan-1', price: 10, tier: inputTier }],
+          }),
+        );
 
-      const plan = await service.getPlan('plan-1');
+        const plan = await service.getPlan('plan-1');
 
-      expect(plan.tier).toBe(expectedTier);
-    });
+        expect(plan.tier).toBe(expectedTier);
+      },
+    );
   });
 });

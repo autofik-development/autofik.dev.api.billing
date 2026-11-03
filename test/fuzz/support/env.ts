@@ -5,7 +5,7 @@
  * the expiry interval, ...). This file pins every infrastructure setting to an
  * unroutable placeholder and refuses to run when the environment looks like a
  * real deployment, so a fuzz run can never reach a real database, broker,
- * bucket, push provider or Medusa instance. All collaborators are replaced by
+ * bucket, push provider or plan service. All collaborators are replaced by
  * in-memory fakes (see fakes.ts) regardless.
  */
 
@@ -29,8 +29,8 @@ process.env.DATABASE_URI = 'mongodb://fuzz.invalid:27017';
 process.env.DATABASE_NAME = 'fuzz_never_connected';
 process.env.REDIS_HOST = 'fuzz.invalid';
 process.env.RABBITMQ_URI = 'amqp://fuzz.invalid:5672';
-process.env.MEDUSA_BASE_URL = 'http://medusa.fuzz.invalid';
-process.env.MEDUSA_PUBLISHABLE_API_KEY = 'fuzz-publishable-key';
+process.env.PLAN_SERVICE_URL = 'http://plans.fuzz.invalid';
+process.env.PLAN_SERVICE_KEY = 'fuzz-plan-service-key';
 process.env.S3_BUCKET_NAME = 'fuzz-bucket';
 process.env.S3_FILE_URL = 'https://receipts.fuzz.invalid';
 process.env.S3_ENDPOINT = 'http://s3.fuzz.invalid';

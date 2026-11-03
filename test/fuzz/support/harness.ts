@@ -16,7 +16,7 @@ import { MicroserviceTokenSdk } from '../../../src/graphql/context/microserviceT
 import { BillingRepository } from '../../../src/repository/billing';
 import { PaymentRepository } from '../../../src/repository/payment';
 import { BillingService } from '../../../src/service/billing';
-import { MedusaPlanService } from '../../../src/service/medusaPlan';
+import { PlanService } from '../../../src/service/plan';
 import { PaymentService } from '../../../src/service/payment';
 import { GlobalExceptionFilter } from '../../../src/utils/exceptionFilter';
 import { OneSignalService } from '../../../src/utils/oneSignalUtils';
@@ -25,7 +25,7 @@ import { RedisService } from '../../../src/utils/redisUtils';
 import { S3Service } from '../../../src/utils/s3Utils';
 import { FUZZ_SERVICE_CODE } from './env';
 import {
-  FakeMedusa,
+  FakePlanService,
   FakeMongoCollection,
   FakeOneSignal,
   FakeRabbit,
@@ -66,8 +66,8 @@ export interface World {
   rabbit: FakeRabbit;
   oneSignal: FakeOneSignal;
   s3: FakeS3;
-  medusa: FakeMedusa;
-  medusaService: MedusaPlanService;
+  planApi: FakePlanService;
+  planService: PlanService;
   paymentService: PaymentService;
   billingService: BillingService;
   consumer: SubscriptionEventConsumer;
@@ -86,10 +86,10 @@ export function createWorld(options: { yields?: number[] } = {}): World {
   const rabbit = new FakeRabbit();
   const oneSignal = new FakeOneSignal();
   const s3 = new FakeS3();
-  const medusa = new FakeMedusa();
-  medusa.install();
+  const planApi = new FakePlanService();
+  planApi.install();
 
-  const medusaService = new MedusaPlanService();
+  const planService = new PlanService();
   const paymentService = new PaymentService(
     paymentRepo,
     billingRepo,
@@ -99,7 +99,7 @@ export function createWorld(options: { yields?: number[] } = {}): World {
     billingRepo,
     redis as unknown as RedisService,
     rabbit as unknown as RabbitMQService,
-    medusaService,
+    planService,
     paymentService,
     oneSignal as unknown as OneSignalService,
   );
@@ -119,12 +119,12 @@ export function createWorld(options: { yields?: number[] } = {}): World {
     rabbit,
     oneSignal,
     s3,
-    medusa,
-    medusaService,
+    planApi,
+    planService,
     paymentService,
     billingService,
     consumer,
-    dispose: () => medusa.restore(),
+    dispose: () => planApi.restore(),
   };
 }
 
@@ -150,7 +150,9 @@ export interface PlanFixture {
   [extra: string]: unknown;
 }
 
-export const makeMedusaPlan = (plan: PlanFixture): Record<string, unknown> => ({
+export const makeCatalogPlan = (
+  plan: PlanFixture,
+): Record<string, unknown> => ({
   key: plan.id,
   name: `Plan ${plan.id}`,
   tier: 'Standard',
