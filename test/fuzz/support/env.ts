@@ -48,6 +48,10 @@ process.env.SERVICE_CODE = FUZZ_SERVICE_CODE;
 export const FUZZ_ADMIN_TOKEN = 'fuzz-admin-token';
 process.env.MICROSERVICE_ADMIN_TOKEN = FUZZ_ADMIN_TOKEN;
 
+// The SOS service's internal routes (ServiceKeyMiddleware) likewise.
+export const FUZZ_SOS_KEY = 'fuzz-sos-service-key';
+process.env.SOS_SERVICE_KEY = FUZZ_SOS_KEY;
+
 // Keep the (faked-timer) expiry checker from firing on its own in service-level tests.
 process.env.BILLING_EXPIRY_CHECK_INTERVAL_MS = '60000';
 
