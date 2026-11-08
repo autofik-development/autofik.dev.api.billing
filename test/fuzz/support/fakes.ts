@@ -45,9 +45,46 @@ type Doc = Record<string, unknown> & {
   updatedAt?: Date;
 };
 
+const comparable = (value: unknown): number | undefined =>
+  value instanceof Date
+    ? value.getTime()
+    : typeof value === 'number'
+      ? value
+      : undefined;
+
+type RangeQuery = { $gt?: unknown; $gte?: unknown; $lte?: unknown };
+
+/** The comparison operators the repositories use ($gt, $gte, $lte). */
+const isOperatorQuery = (wanted: unknown): wanted is RangeQuery =>
+  wanted !== null &&
+  typeof wanted === 'object' &&
+  !(wanted instanceof ObjectId) &&
+  !(wanted instanceof Date) &&
+  Object.keys(wanted).every(
+    (key) => key === '$gt' || key === '$gte' || key === '$lte',
+  );
+
 const sameValue = (stored: unknown, wanted: unknown): boolean => {
   if (stored instanceof ObjectId && wanted instanceof ObjectId) {
     return stored.equals(wanted);
+  }
+  if (isOperatorQuery(wanted)) {
+    const value = comparable(stored);
+    if (value === undefined) {
+      return false;
+    }
+    const bound = (op: keyof RangeQuery, ok: (limit: number) => boolean) => {
+      if (wanted[op] === undefined) {
+        return true;
+      }
+      const limit = comparable(wanted[op]);
+      return limit !== undefined && ok(limit);
+    };
+    return (
+      bound('$gt', (limit) => value > limit) &&
+      bound('$gte', (limit) => value >= limit) &&
+      bound('$lte', (limit) => value <= limit)
+    );
   }
   return stored === wanted;
 };
@@ -64,6 +101,8 @@ export class FakeMongoCollection<T extends Doc> {
     private readonly clock: SeqClock,
     private readonly scheduler: Scheduler,
     private readonly stampUpdatedAt = false,
+    /** Fields with a unique index: a save that duplicates one fails with code 11000. */
+    private readonly uniqueFields: string[] = [],
   ) {}
 
   create(partial: Partial<T>): T {
@@ -92,6 +131,7 @@ export class FakeMongoCollection<T extends Doc> {
     if (this.stampUpdatedAt) {
       entity.updatedAt = this.clock.next();
     }
+    this.throwIfDuplicate(entity);
     this.saveCount += 1;
     // Whole-document write: concurrent read-modify-write cycles lose updates
     // exactly as they would against the real collection.
@@ -111,6 +151,91 @@ export class FakeMongoCollection<T extends Doc> {
   async findOneBy(where: Record<string, unknown>): Promise<T | null> {
     const [first] = await this.find({ where });
     return first ?? null;
+  }
+
+  /** find + count, with the order / skip / take paging the repositories use. */
+  async findAndCount(options: {
+    where?: Record<string, unknown>;
+    order?: Record<string, 'ASC' | 'DESC'>;
+    skip?: number;
+    take?: number;
+  }): Promise<[T[], number]> {
+    const matching = await this.find({ where: options.where });
+    const [field, direction] = Object.entries(options.order ?? {})[0] ?? [];
+    if (field) {
+      const sign = direction === 'DESC' ? -1 : 1;
+      matching.sort(
+        (a, b) =>
+          sign *
+          ((comparable((a as Doc)[field]) ?? 0) -
+            (comparable((b as Doc)[field]) ?? 0)),
+      );
+    }
+    const skip = options.skip ?? 0;
+    const page = matching.slice(
+      skip,
+      options.take === undefined ? undefined : skip + options.take,
+    );
+    return [page, matching.length];
+  }
+
+  /**
+   * Atomic match-and-update, as MongoDB's findOneAndUpdate: the match and the
+   * write happen with no yield in between, so concurrent callers cannot both
+   * pass the filter. Supports the $inc / $set updates the repositories use.
+   */
+  async findOneAndUpdate(
+    query: Record<string, unknown>,
+    update: { $inc?: Record<string, number>; $set?: Record<string, unknown> },
+    options?: { returnDocument?: 'before' | 'after' },
+  ): Promise<Record<string, unknown> | null> {
+    await this.scheduler.tick();
+    this.throwIfFailing();
+    const doc = [...this.docs.values()].find((candidate) =>
+      this.matches(candidate, query),
+    );
+    if (!doc) {
+      return null;
+    }
+
+    const before = { ...doc };
+    for (const [key, by] of Object.entries(update.$inc ?? {})) {
+      (doc as Doc)[key] = (((doc as Doc)[key] as number) ?? 0) + by;
+    }
+    for (const [key, value] of Object.entries(update.$set ?? {})) {
+      (doc as Doc)[key] = value;
+    }
+    this.saveCount += 1;
+
+    const returned = options?.returnDocument === 'after' ? doc : before;
+    const { id, ...rest } = returned;
+    return { _id: id, ...rest };
+  }
+
+  async deleteOne(query: Record<string, unknown>): Promise<void> {
+    await this.scheduler.tick();
+    this.throwIfFailing();
+    for (const [key, doc] of this.docs) {
+      if (this.matches(doc, query)) {
+        this.docs.delete(key);
+        return;
+      }
+    }
+  }
+
+  private throwIfDuplicate(entity: T): void {
+    for (const field of this.uniqueFields) {
+      const clash = [...this.docs.values()].some(
+        (doc) =>
+          (doc as Doc)[field] === (entity as Doc)[field] &&
+          !(doc.id && entity.id && doc.id.equals(entity.id)),
+      );
+      if (clash) {
+        throw Object.assign(new Error(`E11000 duplicate key: ${field}`), {
+          code: 11000,
+        });
+      }
+    }
   }
 
   private matches(doc: T, where?: Record<string, unknown>): boolean {

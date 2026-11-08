@@ -40,7 +40,13 @@ import { PaymentService } from './payment';
 
 const CACHE_TTL_SECONDS = 60;
 
-const ACTIVE_SNAPSHOT_STATUSES: BillingStatus[] = ['PAID', 'EXPIRED'];
+/** The latest PAID/EXPIRED row is a subscription's current plan snapshot. */
+export const ACTIVE_SNAPSHOT_STATUSES: BillingStatus[] = ['PAID', 'EXPIRED'];
+
+// ObjectIds are valid in either hex case, so the key is normalised: otherwise
+// an uppercase id would write/evict a different entry than the lowercase one.
+export const billingCacheKey = (id: string): string =>
+  `billing:${id.toLowerCase()}`;
 
 const EXPIRY_CHECK_INTERVAL_MS = Number(
   process.env.BILLING_EXPIRY_CHECK_INTERVAL_MS ?? 60 * 1000,
@@ -706,10 +712,8 @@ export class BillingService implements OnModuleInit, OnModuleDestroy {
     return billing;
   }
 
-  // ObjectIds are valid in either hex case, so the key is normalised: otherwise
-  // an uppercase id would write/evict a different entry than the lowercase one.
   private cacheKey(id: string): string {
-    return `billing:${id.toLowerCase()}`;
+    return billingCacheKey(id);
   }
 
   private billingLockKey(id: string): string {

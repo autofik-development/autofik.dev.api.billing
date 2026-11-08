@@ -25,6 +25,60 @@
 
 [Nest](https://github.com/nestjs/nest) framework TypeScript starter repository.
 
+## Internal routes for the SOS service
+
+SOS calls billing **directly**, server to server - not through the customer
+gateway. Keep `/internal/*` off the public ingress. Both routes need the
+`X-Service-Key` header equal to `SOS_SERVICE_KEY` (unset = 401 for everyone).
+`userId` is the customer's SSO **uuid**, which SOS gets from SSO verify-token.
+
+1. **Before the job** - `GET /internal/billings/verify?userId=<uuid>` cuts
+   nothing. `canUse` is `true` only when the latest billing is PAID, not
+   expired and has at least 1 token. No paid billing is still `200`, with
+   `billingId`/`planId`/`tier` `null` and `canUse: false`.
+
+   ```json
+   { "status": "success", "code": "BILLING_VERIFY_SUCCESS",
+     "data": { "userId": "…", "billingId": "…", "planId": "plan_pro", "tier": "Pro",
+               "tokenBalance": 12, "expired": false, "canUse": true } }
+   ```
+
+2. **After the job completed** - `POST /internal/billings/tokens/consume` with
+   `{ "userId": "<uuid>", "requestId": "<SOS job id>" }` cuts exactly one
+   token (an `amount` field is ignored) and answers the balance after the cut.
+   A retry with the same `requestId` returns the first result with
+   `alreadyProcessed: true` and never cuts twice. The cut is one atomic Mongo
+   update, so concurrent jobs can never take more tokens than there are.
+   Billing then publishes `billing.tokens_consumed` with the new balance.
+
+   | Status | When (nothing is cut) |
+   |---|---|
+   | 400 | `userId` not a uuid, `requestId` missing or not 1-128 of `A-Z a-z 0-9 _ . : -` |
+   | 401 | missing or wrong `X-Service-Key` |
+   | 403 | `Plan has expired` |
+   | 404 | `No active billing for this user` |
+   | 409 | `No tokens left`, or the `requestId` belongs to another user |
+
+Every cut is recorded in the `token_usages` collection (`requestId` unique,
+balance before/after).
+
+### Admin: log of every cut attempt
+
+Every consume call - success or failure - is also written to the
+`token_attempts` collection, with its `result` (`SUCCESS`,
+`ALREADY_PROCESSED`, `NO_TOKENS`, `EXPIRED`, `NO_SUBSCRIPTION`,
+`REQUEST_ID_CONFLICT`, `INVALID_REQUEST`, `ERROR`), the HTTP status SOS got,
+the message and the balance. Calls refused for a bad `X-Service-Key` and verify
+calls are not logged. Only the admin reads it:
+
+```
+GET /admin/billings/tokens/attempts?userId=&requestId=&result=&from=&to=&page=1&limit=20
+microservice_admin_token: <MICROSERVICE_ADMIN_TOKEN>
+```
+
+Every filter is optional; newest first; `limit` max 100. The answer is
+`{ items: [...], page, limit, total }`. SOS's `X-Service-Key` does not open it.
+
 ## Project setup
 
 ```bash

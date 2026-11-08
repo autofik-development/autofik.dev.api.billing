@@ -1,6 +1,6 @@
 import { HttpStatus, Injectable, Logger, NestMiddleware } from '@nestjs/common';
 import type { NextFunction, Request, Response } from 'express';
-import { timingSafeEqual } from 'crypto';
+import { sameSecret } from '../utils/secretUtils';
 
 /** Header the admin gateway (and the billing gateway on its behalf) sends. */
 export const ADMIN_TOKEN_HEADER = 'microservice_admin_token';
@@ -44,12 +44,4 @@ export class AdminTokenMiddleware implements NestMiddleware {
       data: null,
     });
   }
-}
-
-// Constant-time: a byte-by-byte comparison would let a caller recover the
-// secret from response timing.
-function sameSecret(presented: string, expected: string): boolean {
-  const a = Buffer.from(presented);
-  const b = Buffer.from(expected);
-  return a.length === b.length && timingSafeEqual(a, b);
 }

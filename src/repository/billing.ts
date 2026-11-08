@@ -221,6 +221,49 @@ export class BillingRepository {
       .map((billing) => this.toBilling(billing));
   }
 
+  /** The user's latest billing in one of the given statuses (by createdAt). */
+  async findLatestByUserId(
+    userId: string,
+    statuses: BillingStatus[],
+  ): Promise<Billing | undefined> {
+    const allowed = new Set(statuses);
+    const billings = await this.billingRepository.find({
+      where: { userId },
+    });
+
+    const latest = billings
+      .filter((billing) => allowed.has(billing.status))
+      .sort(
+        (left, right) => right.createdAt.getTime() - left.createdAt.getTime(),
+      )[0];
+
+    return latest ? this.toBilling(latest) : undefined;
+  }
+
+  /**
+   * Takes exactly one token off a PAID, unexpired billing in a single atomic
+   * update: two concurrent cuts can never both take the last token, and the
+   * balance never goes below 0 - also across service instances, which the
+   * in-process lock does not cover. Returns the balance after the cut, or
+   * undefined when the row no longer qualifies.
+   */
+  async consumeOneToken(id: string, now: Date): Promise<number | undefined> {
+    const updated = await this.billingRepository.findOneAndUpdate(
+      {
+        _id: new ObjectId(id),
+        status: 'PAID',
+        tokenBalance: { $gte: 1 },
+        expAt: { $gt: now },
+      },
+      { $inc: { tokenBalance: -1 }, $set: { updatedAt: now } },
+      { returnDocument: 'after' },
+    );
+
+    const balance = (updated as { tokenBalance?: unknown } | null)
+      ?.tokenBalance;
+    return typeof balance === 'number' ? balance : undefined;
+  }
+
   async list(): Promise<Billing[]> {
     const billings = await this.billingRepository.find();
 

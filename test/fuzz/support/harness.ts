@@ -7,15 +7,20 @@ import { AppModule } from '../../../src/app.module';
 import { SubscriptionEventConsumer } from '../../../src/consumer/subscriptionEvent';
 import {
   AdminBillingController,
+  AdminTokenAttemptController,
   BillingController,
   BillingPaymentController,
   HealthController,
+  InternalBillingController,
 } from '../../../src/controller';
 import type { SubscriptionApprovedEvent } from '../../../src/entities/subscriptionEvent';
 import { MicroserviceTokenSdk } from '../../../src/graphql/context/microserviceTokenSdk';
 import { BillingRepository } from '../../../src/repository/billing';
 import { PaymentRepository } from '../../../src/repository/payment';
+import { TokenAttemptRepository } from '../../../src/repository/tokenAttempt';
+import { TokenUsageRepository } from '../../../src/repository/tokenUsage';
 import { BillingService } from '../../../src/service/billing';
+import { InternalBillingService } from '../../../src/service/internalBilling';
 import { PlanService } from '../../../src/service/plan';
 import { PaymentService } from '../../../src/service/payment';
 import { GlobalExceptionFilter } from '../../../src/utils/exceptionFilter';
@@ -23,7 +28,7 @@ import { OneSignalService } from '../../../src/utils/oneSignalUtils';
 import { RabbitMQService } from '../../../src/utils/rabbitmqUtils';
 import { RedisService } from '../../../src/utils/redisUtils';
 import { S3Service } from '../../../src/utils/s3Utils';
-import { FUZZ_ADMIN_TOKEN, FUZZ_SERVICE_CODE } from './env';
+import { FUZZ_ADMIN_TOKEN, FUZZ_SERVICE_CODE, FUZZ_SOS_KEY } from './env';
 import {
   FakePlanService,
   FakeMongoCollection,
@@ -43,6 +48,11 @@ export const silenceLogs = (): void => {
 /** The header admin-only routes (AdminTokenMiddleware) require. */
 export const adminTokenHeaders = (): Record<string, string> => ({
   microservice_admin_token: FUZZ_ADMIN_TOKEN,
+});
+
+/** The header the SOS service's internal routes (ServiceKeyMiddleware) require. */
+export const sosKeyHeaders = (): Record<string, string> => ({
+  'X-Service-Key': FUZZ_SOS_KEY,
 });
 
 export const BILLING_STATUSES = [
@@ -65,8 +75,12 @@ export interface World {
   scheduler: Scheduler;
   billingCol: FakeMongoCollection<any>;
   paymentCol: FakeMongoCollection<any>;
+  tokenUsageCol: FakeMongoCollection<any>;
+  tokenAttemptCol: FakeMongoCollection<any>;
   billingRepo: BillingRepository;
   paymentRepo: PaymentRepository;
+  tokenUsageRepo: TokenUsageRepository;
+  tokenAttemptRepo: TokenAttemptRepository;
   redis: FakeRedis;
   rabbit: FakeRabbit;
   oneSignal: FakeOneSignal;
@@ -75,6 +89,7 @@ export interface World {
   planService: PlanService;
   paymentService: PaymentService;
   billingService: BillingService;
+  internalBillingService: InternalBillingService;
   consumer: SubscriptionEventConsumer;
   dispose(): void;
 }
@@ -84,9 +99,15 @@ export function createWorld(options: { yields?: number[] } = {}): World {
   const scheduler = new Scheduler(options.yields ?? [1]);
   const billingCol = new FakeMongoCollection<any>(clock, scheduler, true);
   const paymentCol = new FakeMongoCollection<any>(clock, scheduler, false);
+  const tokenUsageCol = new FakeMongoCollection<any>(clock, scheduler, false, [
+    'requestId',
+  ]);
+  const tokenAttemptCol = new FakeMongoCollection<any>(clock, scheduler);
 
   const billingRepo = new BillingRepository(billingCol as any);
   const paymentRepo = new PaymentRepository(paymentCol as any);
+  const tokenUsageRepo = new TokenUsageRepository(tokenUsageCol as any);
+  const tokenAttemptRepo = new TokenAttemptRepository(tokenAttemptCol as any);
   const redis = new FakeRedis(scheduler);
   const rabbit = new FakeRabbit();
   const oneSignal = new FakeOneSignal();
@@ -108,6 +129,13 @@ export function createWorld(options: { yields?: number[] } = {}): World {
     paymentService,
     oneSignal as unknown as OneSignalService,
   );
+  const internalBillingService = new InternalBillingService(
+    billingRepo,
+    tokenUsageRepo,
+    tokenAttemptRepo,
+    redis as unknown as RedisService,
+    rabbit as unknown as RabbitMQService,
+  );
   const consumer = new SubscriptionEventConsumer(
     rabbit as unknown as RabbitMQService,
     billingService,
@@ -118,8 +146,12 @@ export function createWorld(options: { yields?: number[] } = {}): World {
     scheduler,
     billingCol,
     paymentCol,
+    tokenUsageCol,
+    tokenAttemptCol,
     billingRepo,
     paymentRepo,
+    tokenUsageRepo,
+    tokenAttemptRepo,
     redis,
     rabbit,
     oneSignal,
@@ -128,6 +160,7 @@ export function createWorld(options: { yields?: number[] } = {}): World {
     planService,
     paymentService,
     billingService,
+    internalBillingService,
     consumer,
     dispose: () => planApi.restore(),
   };
@@ -264,6 +297,8 @@ const CONTROLLERS = [
   AdminBillingController,
   BillingPaymentController,
   HealthController,
+  InternalBillingController,
+  AdminTokenAttemptController,
 ];
 
 /**
@@ -280,6 +315,12 @@ export async function createHttpApp(world: World): Promise<INestApplication> {
       { provide: PaymentService, useValue: world.paymentService },
       { provide: BillingRepository, useValue: world.billingRepo },
       { provide: PaymentRepository, useValue: world.paymentRepo },
+      { provide: TokenUsageRepository, useValue: world.tokenUsageRepo },
+      { provide: TokenAttemptRepository, useValue: world.tokenAttemptRepo },
+      {
+        provide: InternalBillingService,
+        useValue: world.internalBillingService,
+      },
       { provide: SubscriptionEventConsumer, useValue: world.consumer },
     ],
   })

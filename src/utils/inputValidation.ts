@@ -1,6 +1,11 @@
 import { BadRequestException } from '@nestjs/common';
 import type { CreateBillingInput } from '../entities/billing';
 import type { SubscriptionApprovedEvent } from '../entities/subscriptionEvent';
+import {
+  TOKEN_ATTEMPT_RESULTS,
+  type TokenAttemptQuery,
+  type TokenAttemptResult,
+} from '../entities/tokenAttempt';
 import { BILLING_STATUSES, type BillingStatus } from '../enum';
 
 export const isNonEmptyString = (value: unknown): value is string =>
@@ -110,6 +115,94 @@ export function assertBillingStatus(
       `status must be one of ${BILLING_STATUSES.join(', ')}`,
     );
   }
+}
+
+const UUID_PATTERN =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/** SSO account uuid, the key billing files a customer's rows under. */
+export function assertUserUuid(value: unknown): asserts value is string {
+  if (typeof value !== 'string' || !UUID_PATTERN.test(value)) {
+    throw new BadRequestException('userId must be a valid uuid');
+  }
+}
+
+const REQUEST_ID_PATTERN = /^[A-Za-z0-9_.:-]{1,128}$/;
+
+/** The SOS job id that makes a token cut idempotent. */
+export function assertRequestId(value: unknown): asserts value is string {
+  if (value === undefined || value === null || value === '') {
+    throw new BadRequestException('requestId is required');
+  }
+  if (typeof value !== 'string' || !REQUEST_ID_PATTERN.test(value)) {
+    throw new BadRequestException(
+      'requestId must be 1-128 characters of A-Z a-z 0-9 _ . : -',
+    );
+  }
+}
+
+const MAX_PAGE_SIZE = 100;
+
+function positiveInt(
+  value: unknown,
+  field: string,
+  fallback: number,
+  max?: number,
+): number {
+  if (value === undefined || value === '') {
+    return fallback;
+  }
+  const parsed = typeof value === 'string' ? Number(value) : NaN;
+  if (!Number.isInteger(parsed) || parsed < 1 || (max && parsed > max)) {
+    throw new BadRequestException(
+      `${field} must be an integer from 1${max ? ` to ${max}` : ''}`,
+    );
+  }
+  return parsed;
+}
+
+function optionalQueryDate(value: unknown, field: string): Date | undefined {
+  if (value === undefined || value === '') {
+    return undefined;
+  }
+  if (!isParseableDate(value)) {
+    throw new BadRequestException(`${field} must be a valid date`);
+  }
+  return new Date(value);
+}
+
+/** Query string of GET /admin/billings/tokens/attempts; every filter is optional. */
+export function parseTokenAttemptQuery(
+  raw: Record<string, unknown>,
+): TokenAttemptQuery {
+  const query: TokenAttemptQuery = {
+    page: positiveInt(raw.page, 'page', 1),
+    limit: positiveInt(raw.limit, 'limit', 20, MAX_PAGE_SIZE),
+  };
+
+  if (raw.userId !== undefined && raw.userId !== '') {
+    assertUserUuid(raw.userId);
+    query.userId = raw.userId;
+  }
+  if (raw.requestId !== undefined && raw.requestId !== '') {
+    assertRequestId(raw.requestId);
+    query.requestId = raw.requestId;
+  }
+  if (raw.result !== undefined && raw.result !== '') {
+    if (!(TOKEN_ATTEMPT_RESULTS as readonly unknown[]).includes(raw.result)) {
+      throw new BadRequestException(
+        `result must be one of ${TOKEN_ATTEMPT_RESULTS.join(', ')}`,
+      );
+    }
+    query.result = raw.result as TokenAttemptResult;
+  }
+  query.from = optionalQueryDate(raw.from, 'from');
+  query.to = optionalQueryDate(raw.to, 'to');
+  if (query.from && query.to && query.from > query.to) {
+    throw new BadRequestException('from must not be after to');
+  }
+
+  return query;
 }
 
 /** Free-text reasons (reject / cancel) are stored and echoed in push notifications. */
