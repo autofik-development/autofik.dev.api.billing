@@ -12,6 +12,7 @@ import {
 } from '../config/planServiceConfig';
 import { Plan, PlanFeature } from '../entities/plan';
 import { BillingCycle, PlanTier, UserRole } from '../enum';
+import { withSpan } from '../graphql/plugin/spanTracing';
 import { errorMessage } from '../utils/errorUtils';
 
 type CatalogPlanFeature = {
@@ -136,12 +137,17 @@ export class PlanService {
     }
 
     try {
-      response = await fetch(`${this.config.baseUrl}${path}`, {
-        headers: {
-          'X-Service-Key': this.config.serviceKey,
-        },
-        signal,
-      });
+      response = await withSpan(
+        'plan_service.request',
+        () =>
+          fetch(`${this.config.baseUrl}${path}`, {
+            headers: {
+              'X-Service-Key': this.config.serviceKey,
+            },
+            signal,
+          }),
+        { attributes: { 'plan_service.path': path, 'http.method': 'GET' } },
+      );
       bodyText = await response.text();
     } catch (error) {
       this.logger.error(
