@@ -1,7 +1,6 @@
 import './support/env';
 import { INestApplication } from '@nestjs/common';
 import {
-  adminTokenHeaders,
   assertEnvelope,
   createHttpApp,
   createWorld,
@@ -17,8 +16,8 @@ silenceLogs();
 
 /**
  * The attempt log: every POST /internal/billings/tokens/consume call is
- * recorded, success or failure, and only the admin (microservice_admin_token)
- * can read it at GET /admin/billings/tokens/attempts.
+ * recorded, success or failure, and read at
+ * GET /admin/billings/tokens/attempts.
  */
 
 const USER = '11cf5fc5-20dc-44c8-a346-6dd3b323dd66';
@@ -33,8 +32,7 @@ const consume = (app: INestApplication, body: Record<string, unknown>) =>
 const attempts = (
   app: INestApplication,
   query: Record<string, string | number> = {},
-  headers = adminTokenHeaders(),
-) => http(app).get('/admin/billings/tokens/attempts').query(query).set(headers);
+) => http(app).get('/admin/billings/tokens/attempts').query(query);
 
 const rows = (world: World): any[] => [...world.tokenAttemptCol.docs.values()];
 
@@ -202,17 +200,6 @@ describe('token attempt log', () => {
       await consume(app, { userId: OTHER, requestId: 'job-9' }); // NO_SUBSCRIPTION
     };
 
-    it.each([
-      ['no key', {}],
-      ['a wrong admin token', { microservice_admin_token: 'nope' }],
-      ["SOS's own key", sosKeyHeaders()],
-    ])('refuses %s with 401', async (_, headers) => {
-      const res = await attempts(app, {}, headers);
-
-      expect(res.status).toBe(401);
-      expect(res.body).toMatchObject({ status: 'error', code: 'UNAUTHORIZED' });
-    });
-
     it('lists every attempt, newest first, in the envelope', async () => {
       await seedAttempts();
 
@@ -313,7 +300,7 @@ describe('token attempt log', () => {
       [{ page: 0 }, 'page must be an integer from 1'],
       [{ limit: 101 }, 'limit must be an integer from 1 to 100'],
     ])('refuses %j with 400', async (query, message) => {
-      const res = await attempts(app, query as Record<string, string | number>);
+      const res = await attempts(app, query);
 
       expect(res.status).toBe(400);
       expect(res.body.message).toContain(message);

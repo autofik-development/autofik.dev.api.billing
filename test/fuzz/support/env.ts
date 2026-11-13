@@ -44,10 +44,6 @@ process.env.ONESIGNAL_API_KEY = '';
 export const FUZZ_SERVICE_CODE = 'billing-fuzz';
 process.env.SERVICE_CODE = FUZZ_SERVICE_CODE;
 
-// Admin-only routes (AdminTokenMiddleware) are exercised with a known secret.
-export const FUZZ_ADMIN_TOKEN = 'fuzz-admin-token';
-process.env.MICROSERVICE_ADMIN_TOKEN = FUZZ_ADMIN_TOKEN;
-
 // The SOS service's internal routes (ServiceKeyMiddleware) likewise.
 export const FUZZ_SOS_KEY = 'fuzz-sos-service-key';
 process.env.SOS_SERVICE_KEY = FUZZ_SOS_KEY;

@@ -39,13 +39,6 @@ const USER_CONTEXT_HEADER = {
     'Dev-only: JSON the gateway would normally set, e.g. {"user":{"uuid":"00000000-0000-4000-8000-000000000001","role":"GARAGE","otpVerify":true,"profileVerify":true,"isLogout":false}}',
 };
 
-const ADMIN_TOKEN_HEADER = {
-  name: 'microservice_admin_token',
-  required: true,
-  description:
-    "Shared admin secret; must equal this service's MICROSERVICE_ADMIN_TOKEN (see AdminTokenMiddleware).",
-};
-
 /** Wraps a data schema in the `successResponse` envelope. */
 const envelope = (data: Record<string, unknown>) => ({
   type: 'object',
@@ -133,11 +126,9 @@ export class BillingController {
 
   @Get()
   @ApiOperation({
-    summary:
-      'List billings, optionally filtered by user (admin only: microservice_admin_token)',
+    summary: 'List billings, optionally filtered by user',
   })
   @ApiQuery({ name: 'userId', required: false })
-  @ApiHeader(ADMIN_TOKEN_HEADER)
   async findAll(@Query('userId') userId?: string) {
     // A repeated parameter (?userId=a&userId=b) arrives as an array; never forward it to the query layer.
     if (userId !== undefined && typeof userId !== 'string') {
@@ -230,10 +221,9 @@ export class BillingController {
 
   @Patch(':billingId/status')
   @ApiOperation({
-    summary: 'Update a billing status (admin only: microservice_admin_token)',
+    summary: 'Update a billing status',
   })
   @ApiParam({ name: 'billingId' })
-  @ApiHeader(ADMIN_TOKEN_HEADER)
   @ApiBody({
     schema: {
       type: 'object',
@@ -464,7 +454,6 @@ export class BillingController {
 }
 
 @ApiTags('admin/billings')
-@ApiHeader(ADMIN_TOKEN_HEADER)
 @Controller('admin/billings')
 export class AdminBillingController {
   private readonly logger = new Logger(AdminBillingController.name);

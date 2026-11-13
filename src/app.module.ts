@@ -22,7 +22,6 @@ import {
   TokenUsageEntity,
 } from './entities';
 import { MicroserviceTokenSdk } from './graphql/context/microserviceTokenSdk';
-import { AdminTokenMiddleware } from './middleware/adminTokenMiddleware';
 import { AuthMiddleware } from './middleware/authMiddleware';
 import { ServiceKeyMiddleware } from './middleware/serviceKeyMiddleware';
 import {
@@ -83,20 +82,6 @@ export class AppModule implements NestModule {
     // take X-Service-Key, a secret only the SOS team holds - no caller
     // identity, no admin token.
     consumer.apply(ServiceKeyMiddleware).forRoutes(InternalBillingController);
-
-    // Admin-only routes take the shared microservice_admin_token, never a
-    // caller identity: listing every billing, setting a status (PAID grants
-    // the plan), approving / rejecting a request, and reading the log of every
-    // SOS token-cut attempt. Customers read their own billings through
-    // GET /billings/me.
-    consumer
-      .apply(AdminTokenMiddleware)
-      .forRoutes(
-        { path: 'billings', method: RequestMethod.GET },
-        { path: 'billings/:billingId/status', method: RequestMethod.PATCH },
-        AdminBillingController,
-        AdminTokenAttemptController,
-      );
 
     // BillingController's currentSubscription/renew/change-plan/cancel/me/
     // findOne routes and BillingPaymentController's submitPayment all resolve

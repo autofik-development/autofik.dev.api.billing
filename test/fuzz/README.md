@@ -63,9 +63,8 @@ New 400 messages: `userId is required`, `amount must be a non-negative number`, 
   product decision, so this is pinned as `it.failing` in `response-contract.fuzz.spec.ts` (it will start failing,
   prompting removal of the marker, once a rule is enforced).
 * **`POST /billings` was removed** (any caller could file a billing for any userId and amount; billings come only from
-  `subscription.approved`), and **`PATCH /billings/:id/status` now requires `microservice_admin_token`**
-  (`AdminTokenMiddleware`, checked against `MICROSERVICE_ADMIN_TOKEN`). The same guard covers `GET /billings` (lists
-  every billing) and `/admin/billings/*` (approve / reject). Customers read their own billings via `GET /billings/me`.
+  `subscription.approved`). `PATCH /billings/:id/status`, `GET /billings` (lists every billing) and
+  `/admin/billings/*` (approve / reject) have no auth guard. Customers read their own billings via `GET /billings/me`.
 * **Locks are per process.** `KeyedMutex` fixes races within one instance only. Two replicas can still race; that needs an
   atomic conditional write (`findOneAndUpdate` on `status: PENDING`) and a DB-level unique guard (the existing TODO on
   `BillingEntity.sourceEventId`). This cannot be validated without a real MongoDB.

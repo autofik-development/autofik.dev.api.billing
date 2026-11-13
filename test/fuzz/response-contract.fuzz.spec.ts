@@ -10,7 +10,6 @@ import {
 } from './support/arbitraries';
 import { assertProperty } from './support/fuzzConfig';
 import {
-  adminTokenHeaders,
   assertEnvelope,
   assertNoServerError,
   billingRows,
@@ -64,20 +63,18 @@ describe('fuzz: HTTP response contract across every route', () => {
     method: 'get' | 'post' | 'patch';
     path: (id: string) => string;
     auth: boolean;
-    adminToken?: boolean;
     body?: 'status' | 'reason' | 'plan' | 'admin' | 'none';
   };
 
   const routes: Route[] = [
     { method: 'get', path: () => '/health', auth: false },
-    { method: 'get', path: () => '/billings', auth: false, adminToken: true },
+    { method: 'get', path: () => '/billings', auth: false },
     { method: 'get', path: () => '/billings/me', auth: true },
     { method: 'get', path: (id) => `/billings/${id}`, auth: true },
     {
       method: 'patch',
       path: (id) => `/billings/${id}/status`,
       auth: false,
-      adminToken: true,
       body: 'status',
     },
     {
@@ -113,14 +110,12 @@ describe('fuzz: HTTP response contract across every route', () => {
       method: 'post',
       path: (id) => `/admin/billings/${id}/approve`,
       auth: false,
-      adminToken: true,
       body: 'admin',
     },
     {
       method: 'post',
       path: (id) => `/admin/billings/${id}/reject`,
       auth: false,
-      adminToken: true,
       body: 'reason',
     },
   ];
@@ -153,7 +148,6 @@ describe('fuzz: HTTP response contract across every route', () => {
         async (route, id, value) => {
           let req = http(app)[route.method](route.path(seg(id)));
           if (route.auth) req = req.set(ownerHeaders());
-          if (route.adminToken) req = req.set(adminTokenHeaders());
           const body = bodyFor(route.body, value);
           if (body) req = req.send(body);
           const res = await req;
@@ -190,16 +184,12 @@ describe('fuzz: HTTP response contract across every route', () => {
       '?=&&&',
     ];
     for (const query of queries) {
-      const res = await http(app)
-        .get(`/billings${query}`)
-        .set(adminTokenHeaders());
+      const res = await http(app).get(`/billings${query}`);
       assertEnvelope(res, `GET /billings${query.slice(0, 30)}`);
       assertNoServerError(res, `GET /billings${query.slice(0, 30)}`);
     }
     // A repeated parameter arrives as an array: it must be refused rather than forwarded to the query layer.
-    const repeated = await http(app)
-      .get('/billings?userId=a&userId=b')
-      .set(adminTokenHeaders());
+    const repeated = await http(app).get('/billings?userId=a&userId=b');
     expect(repeated.status).toBe(400);
   });
 
@@ -213,19 +203,11 @@ describe('fuzz: HTTP response contract across every route', () => {
       '{"userId":"u","amount":1,"currency":"USD","__proto__":{"polluted":"yes"}}',
     ];
     const targets: Array<[string, string, () => Record<string, string>]> = [
-      ['patch', '/billings/507f1f77bcf86cd799439011/status', adminTokenHeaders],
+      ['patch', '/billings/507f1f77bcf86cd799439011/status', () => ({})],
       ['post', '/billings/subscriptions/sub-1/change-plan', ownerHeaders],
       ['post', '/billings/subscriptions/sub-1/cancel', ownerHeaders],
-      [
-        'post',
-        '/admin/billings/507f1f77bcf86cd799439011/approve',
-        adminTokenHeaders,
-      ],
-      [
-        'post',
-        '/admin/billings/507f1f77bcf86cd799439011/reject',
-        adminTokenHeaders,
-      ],
+      ['post', '/admin/billings/507f1f77bcf86cd799439011/approve', () => ({})],
+      ['post', '/admin/billings/507f1f77bcf86cd799439011/reject', () => ({})],
     ];
     for (const [method, path, headers] of targets) {
       for (const raw of payloads) {
@@ -291,7 +273,6 @@ describe('fuzz: HTTP response contract across every route', () => {
         const before = JSON.stringify(billingRows(world));
         const res = await http(app)
           .patch(`/billings/${id}/status`)
-          .set(adminTokenHeaders())
           .send({ status });
         assertEnvelope(res, 'PATCH status');
         assertNoServerError(
@@ -339,7 +320,6 @@ describe('fuzz: HTTP response contract across every route', () => {
       const request = await world.billingService.requestRenewal(OWNER, 'sub-1');
       const res = await http(app)
         .patch(`/billings/${request.billing.id}/status`)
-        .set(adminTokenHeaders())
         .send({ status: 'PAID' });
       expect(res.status).toBeGreaterThanOrEqual(400);
       expect(paymentRows(world)).toHaveLength(0);
@@ -369,7 +349,6 @@ describe('fuzz: HTTP response contract across every route', () => {
 
     const approve = await http(app)
       .post(`/admin/billings/${billingId}/approve`)
-      .set(adminTokenHeaders())
       .send({ adminId: 'admin-1' });
     assertEnvelope(approve, 'approve');
     expect(approve.body.data.status).toBe('PAID');
