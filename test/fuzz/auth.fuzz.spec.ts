@@ -11,7 +11,6 @@ import {
 } from './support/arbitraries';
 import { assertProperty } from './support/fuzzConfig';
 import {
-  adminTokenHeaders,
   assertEnvelope,
   assertNoServerError,
   billingRows,
@@ -220,23 +219,20 @@ describe('fuzz: gateway identity headers (AuthMiddleware)', () => {
   it('keeps the documented unauthenticated routes unauthenticated (headers change nothing)', async () => {
     const adminAndOpen = (headers: Record<string, string>) =>
       [
-        () => http(app).get('/billings').set(headers).set(adminTokenHeaders()),
+        () => http(app).get('/billings').set(headers),
         () =>
           http(app)
             .patch(`/billings/${OID}/status`)
             .set(headers)
-            .set(adminTokenHeaders())
             .send({ status: 'PAID' }),
         () =>
           http(app)
             .post(`/admin/billings/${OID}/approve`)
-            .set(adminTokenHeaders())
             .set(headers)
             .send({}),
         () =>
           http(app)
             .post(`/admin/billings/${OID}/reject`)
-            .set(adminTokenHeaders())
             .set(headers)
             .send({ reason: 'r' }),
         () => http(app).get('/health').set(headers),

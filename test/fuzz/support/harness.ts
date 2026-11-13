@@ -28,7 +28,7 @@ import { OneSignalService } from '../../../src/utils/oneSignalUtils';
 import { RabbitMQService } from '../../../src/utils/rabbitmqUtils';
 import { RedisService } from '../../../src/utils/redisUtils';
 import { S3Service } from '../../../src/utils/s3Utils';
-import { FUZZ_ADMIN_TOKEN, FUZZ_SERVICE_CODE, FUZZ_SOS_KEY } from './env';
+import { FUZZ_SERVICE_CODE, FUZZ_SOS_KEY } from './env';
 import {
   FakePlanService,
   FakeMongoCollection,
@@ -44,11 +44,6 @@ import {
 export const silenceLogs = (): void => {
   Logger.overrideLogger(false);
 };
-
-/** The header admin-only routes (AdminTokenMiddleware) require. */
-export const adminTokenHeaders = (): Record<string, string> => ({
-  microservice_admin_token: FUZZ_ADMIN_TOKEN,
-});
 
 /** The header the SOS service's internal routes (ServiceKeyMiddleware) require. */
 export const sosKeyHeaders = (): Record<string, string> => ({

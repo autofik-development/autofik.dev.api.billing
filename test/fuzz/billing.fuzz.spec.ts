@@ -1,7 +1,6 @@
 import './support/env';
 import { INestApplication } from '@nestjs/common';
 import fc from 'fast-check';
-import { FUZZ_ADMIN_TOKEN } from './support/env';
 import {
   anyIdSegmentArb,
   invalidObjectIdArb,
@@ -10,7 +9,6 @@ import {
 } from './support/arbitraries';
 import { assertProperty } from './support/fuzzConfig';
 import {
-  adminTokenHeaders,
   assertEnvelope,
   assertNoServerError,
   billingRows,
@@ -19,7 +17,6 @@ import {
   gatewayHeaders,
   http,
   paymentRows,
-  seedSubscription,
   seg,
   silenceLogs,
   validGatewayUser,
@@ -51,7 +48,6 @@ describe('POST /billings no longer exists', () => {
   ])('answers %j with 404 and creates nothing', async (body) => {
     const res = await http(app)
       .post('/billings')
-      .set(adminTokenHeaders())
       .set(
         gatewayHeaders(
           validGatewayUser('00000000-0000-4000-8000-000000000001'),
@@ -62,142 +58,6 @@ describe('POST /billings no longer exists', () => {
     expect(res.status).toBe(404);
     expect(billingRows(world)).toHaveLength(0);
     expect(world.rabbit.byKey('billing.created')).toHaveLength(0);
-  });
-});
-
-describe('GET /billings and /admin/billings/* are admin-only (microservice_admin_token)', () => {
-  let world: World;
-  let app: INestApplication;
-  let billingId: string;
-  const customer = gatewayHeaders(
-    validGatewayUser('00000000-0000-4000-8000-000000000001'),
-  );
-
-  beforeEach(async () => {
-    world = createWorld();
-    app = await createHttpApp(world);
-    await seedSubscription(world);
-    billingId = billingRows(world)[0].id.toHexString();
-  });
-
-  afterEach(async () => {
-    await app.close();
-    world.dispose();
-  });
-
-  const routes = () => [
-    { name: 'GET /billings', call: () => http(app).get('/billings') },
-    {
-      name: 'POST /admin/billings/:id/approve',
-      call: () => http(app).post(`/admin/billings/${billingId}/approve`),
-    },
-    {
-      name: 'POST /admin/billings/:id/reject',
-      call: () =>
-        http(app)
-          .post(`/admin/billings/${billingId}/reject`)
-          .send({ reason: 'no' }),
-    },
-  ];
-
-  it.each([
-    ['no header', {}],
-    ['wrong token', { microservice_admin_token: 'not-the-token' }],
-    ['a customer identity only', customer],
-  ])('refuses %s with 401 and reads nothing', async (_name, headers) => {
-    for (const route of routes()) {
-      const queries = world.billingCol.queryCount;
-      const res = await route.call().set(headers);
-      assertEnvelope(res, route.name);
-      if (res.status !== 401)
-        throw new Error(`${route.name} answered ${res.status}, expected 401`);
-      expect(world.billingCol.queryCount).toBe(queries);
-    }
-  });
-
-  it('lets the admin token list every billing, or one user’s', async () => {
-    const all = await http(app).get('/billings').set(adminTokenHeaders());
-    expect(all.status).toBe(200);
-    expect(all.body.data).toHaveLength(1);
-
-    const filtered = await http(app)
-      .get('/billings?userId=nobody')
-      .set(adminTokenHeaders());
-    expect(filtered.status).toBe(200);
-    expect(filtered.body.data).toHaveLength(0);
-  });
-
-  it('leaves GET /billings/me to the customer, without the admin token', async () => {
-    const res = await http(app).get('/billings/me').set(customer);
-    expect(res.status).toBe(200);
-  });
-});
-
-describe('PATCH /billings/:id/status is admin-only (microservice_admin_token)', () => {
-  let world: World;
-  let app: INestApplication;
-  let id: string;
-  let initial: string;
-
-  beforeEach(async () => {
-    world = createWorld();
-    app = await createHttpApp(world);
-    await seedSubscription(world);
-    const [row] = billingRows(world);
-    id = row.id.toHexString();
-    initial = String(row.status);
-  });
-
-  afterEach(async () => {
-    await app.close();
-    world.dispose();
-  });
-
-  const patch = (headers: Record<string, string>) =>
-    http(app)
-      .patch(`/billings/${id}/status`)
-      .set(headers)
-      .send({ status: 'FAILED' });
-  const statusOf = () =>
-    billingRows(world).find((r) => r.id.toHexString() === id)?.status;
-
-  it.each([
-    ['no header', {}],
-    ['wrong token', { microservice_admin_token: 'not-the-token' }],
-    [
-      'token with a suffix',
-      { microservice_admin_token: `${FUZZ_ADMIN_TOKEN}x` },
-    ],
-    [
-      'a customer identity only',
-      gatewayHeaders(validGatewayUser('00000000-0000-4000-8000-000000000001')),
-    ],
-  ])('refuses %s with 401 and changes nothing', async (_name, headers) => {
-    const queries = world.billingCol.queryCount;
-    const res = await patch(headers);
-    assertEnvelope(res, 'PATCH status');
-    expect(res.status).toBe(401);
-    expect(statusOf()).toBe(initial);
-    expect(world.billingCol.queryCount).toBe(queries);
-  });
-
-  it('accepts the admin token', async () => {
-    const res = await patch(adminTokenHeaders());
-    assertEnvelope(res, 'PATCH status');
-    expect(res.status).toBe(200);
-    expect(statusOf()).toBe('FAILED');
-  });
-
-  it('refuses everyone when MICROSERVICE_ADMIN_TOKEN is unset', async () => {
-    const saved = process.env.MICROSERVICE_ADMIN_TOKEN;
-    delete process.env.MICROSERVICE_ADMIN_TOKEN;
-    try {
-      const res = await patch(adminTokenHeaders());
-      expect(res.status).toBe(401);
-      expect(statusOf()).toBe(initial);
-    } finally {
-      process.env.MICROSERVICE_ADMIN_TOKEN = saved;
-    }
   });
 });
 
@@ -234,7 +94,6 @@ describe('fuzz: billingId validation (assertObjectId convention)', () => {
         call: () =>
           http(app)
             .patch(`/billings/${seg(id)}/status`)
-            .set(adminTokenHeaders())
             .send({ status: 'PAID' }),
       },
       {
@@ -250,7 +109,6 @@ describe('fuzz: billingId validation (assertObjectId convention)', () => {
         call: () =>
           http(app)
             .post(`/admin/billings/${seg(id)}/approve`)
-            .set(adminTokenHeaders())
             .send({}),
       },
       {
@@ -258,7 +116,6 @@ describe('fuzz: billingId validation (assertObjectId convention)', () => {
         call: () =>
           http(app)
             .post(`/admin/billings/${seg(id)}/reject`)
-            .set(adminTokenHeaders())
             .send({ reason: 'no' }),
       },
     ] as const;

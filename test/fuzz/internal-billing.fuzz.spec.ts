@@ -7,7 +7,6 @@ import { RedisService } from '../../src/utils/redisUtils';
 import { yieldScheduleArb } from './support/arbitraries';
 import { assertProperty } from './support/fuzzConfig';
 import {
-  adminTokenHeaders,
   assertEnvelope,
   billingRows,
   createHttpApp,
@@ -65,24 +64,16 @@ describe('internal billing routes for the SOS service', () => {
     it.each([
       ['missing', {}],
       ['wrong', { 'X-Service-Key': 'not-the-key' }],
-      [
-        'the admin token instead',
-        { microservice_admin_token: 'fuzz-admin-token' },
-      ],
     ])(
       'refuses a %s key with 401 on both routes and cuts nothing',
       async (_, headers) => {
         await seedSubscription(world, { userId: USER, tokensGranted: 5 });
 
-        const verified = await verify(
-          app,
-          USER,
-          headers as Record<string, string>,
-        );
+        const verified = await verify(app, USER, headers);
         const consumed = await consume(
           app,
           { userId: USER, requestId: 'job-1' },
-          headers as Record<string, string>,
+          headers,
         );
 
         for (const res of [verified, consumed]) {

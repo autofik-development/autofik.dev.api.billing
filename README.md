@@ -69,15 +69,14 @@ Every consume call - success or failure - is also written to the
 `ALREADY_PROCESSED`, `NO_TOKENS`, `EXPIRED`, `NO_SUBSCRIPTION`,
 `REQUEST_ID_CONFLICT`, `INVALID_REQUEST`, `ERROR`), the HTTP status SOS got,
 the message and the balance. Calls refused for a bad `X-Service-Key` and verify
-calls are not logged. Only the admin reads it:
+calls are not logged. It is read at:
 
 ```
 GET /admin/billings/tokens/attempts?userId=&requestId=&result=&from=&to=&page=1&limit=20
-microservice_admin_token: <MICROSERVICE_ADMIN_TOKEN>
 ```
 
 Every filter is optional; newest first; `limit` max 100. The answer is
-`{ items: [...], page, limit, total }`. SOS's `X-Service-Key` does not open it.
+`{ items: [...], page, limit, total }`.
 
 ## Project setup
 

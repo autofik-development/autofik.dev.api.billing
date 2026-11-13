@@ -5,7 +5,6 @@ import { MicroserviceTokenSdk } from '../../src/graphql/context/microserviceToke
 import { RabbitMQService } from '../../src/utils/rabbitmqUtils';
 import { S3Service } from '../../src/utils/s3Utils';
 import {
-  adminTokenHeaders,
   assertEnvelope,
   billingRows,
   createHttpApp,
@@ -104,7 +103,6 @@ describe('regression: POST /billings input validation', () => {
   it('answers an oversized body with 413 and the error envelope', async () => {
     const res = await http(app)
       .patch('/billings/507f1f77bcf86cd799439011/status')
-      .set(adminTokenHeaders())
       .send({ status: 'PAID', note: 'x'.repeat(2_000_000) });
     assertEnvelope(res);
     expect(res.status).toBe(413);
@@ -113,9 +111,7 @@ describe('regression: POST /billings input validation', () => {
 
   // Before: 200 listing everything / array forwarded into the query layer.
   it('GET /billings refuses a repeated userId filter', async () => {
-    const res = await http(app)
-      .get('/billings?userId=a&userId=b')
-      .set(adminTokenHeaders());
+    const res = await http(app).get('/billings?userId=a&userId=b');
     expect(res.status).toBe(400);
   });
 
@@ -128,7 +124,6 @@ describe('regression: POST /billings input validation', () => {
       try {
         const res = await http(a)
           .patch(`/billings/${id}/status`)
-          .set(adminTokenHeaders())
           .send({ status });
         expect(res.status).toBe(400);
         expect(
@@ -513,7 +508,6 @@ describe('regression: admin / reject / payment inputs', () => {
   ])('reject needs a text reason: %j', async (body) => {
     const res = await http(app)
       .post(`/admin/billings/${ctx.id}/reject`)
-      .set(adminTokenHeaders())
       .send(body);
     expect(res.status).toBe(400);
     expect(
@@ -528,7 +522,6 @@ describe('regression: admin / reject / payment inputs', () => {
     async (adminId) => {
       const res = await http(app)
         .post(`/admin/billings/${ctx.id}/approve`)
-        .set(adminTokenHeaders())
         .send({ adminId });
       expect(res.status).toBe(400);
       expect(

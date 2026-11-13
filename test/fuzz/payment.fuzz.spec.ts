@@ -8,7 +8,6 @@ import {
 } from './support/arbitraries';
 import { assertProperty } from './support/fuzzConfig';
 import {
-  adminTokenHeaders,
   assertEnvelope,
   assertNoServerError,
   billingRows,
@@ -358,7 +357,6 @@ describe('fuzz: admin approve / reject', () => {
           const body = adminId === undefined ? {} : { adminId };
           const res = await http(a)
             .post(`/admin/billings/${id}/approve`)
-            .set(adminTokenHeaders())
             .send(body);
           assertEnvelope(res, 'approve');
           assertNoServerError(
@@ -399,7 +397,6 @@ describe('fuzz: admin approve / reject', () => {
           const id = await pendingRenewal(w);
           const res = await http(a)
             .post(`/admin/billings/${id}/reject`)
-            .set(adminTokenHeaders())
             .send(reason === undefined ? {} : { reason });
           assertEnvelope(res, 'reject');
           assertNoServerError(
@@ -465,7 +462,6 @@ describe('fuzz: admin approve / reject', () => {
             }
             const res = await http(a)
               .post(`/admin/billings/${id}/${action}`)
-              .set(adminTokenHeaders())
               .send(action === 'reject' ? { reason: 'no' } : {});
             assertEnvelope(res, `${action} ${status}`);
             assertNoServerError(res, `${action} ${status}/${billingState}`);

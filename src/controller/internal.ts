@@ -181,13 +181,6 @@ export class InternalBillingController {
   }
 }
 
-const ADMIN_TOKEN_HEADER = {
-  name: 'microservice_admin_token',
-  required: true,
-  description:
-    "Shared admin secret; must equal this service's MICROSERVICE_ADMIN_TOKEN (see AdminTokenMiddleware).",
-};
-
 const ATTEMPTS_SCHEMA = envelope({
   type: 'object',
   properties: {
@@ -221,8 +214,6 @@ const ATTEMPTS_SCHEMA = envelope({
 
 /**
  * The admin's audit log of every token cut SOS asked for - successful or not.
- * Behind AdminTokenMiddleware (microservice_admin_token), for the admin
- * gateway; SOS's own key does not open it.
  */
 @ApiTags('admin')
 @Controller('admin/billings/tokens')
@@ -238,7 +229,6 @@ export class AdminTokenAttemptController {
     summary:
       'List every SOS token-cut attempt (success and failure), newest first',
   })
-  @ApiHeader(ADMIN_TOKEN_HEADER)
   @ApiQuery({ name: 'userId', required: false, description: 'SSO uuid' })
   @ApiQuery({ name: 'requestId', required: false })
   @ApiQuery({
