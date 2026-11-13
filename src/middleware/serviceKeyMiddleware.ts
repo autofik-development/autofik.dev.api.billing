@@ -2,9 +2,6 @@ import { HttpStatus, Injectable, Logger, NestMiddleware } from '@nestjs/common';
 import type { NextFunction, Request, Response } from 'express';
 import { sameSecret } from '../utils/secretUtils';
 
-/** Header the SOS service sends on the internal billing routes. */
-export const SERVICE_KEY_HEADER = 'x-service-key';
-
 /**
  * Internal routes for the SOS service (verify billing, consume a token): the
  * caller must present X-Service-Key equal to SOS_SERVICE_KEY, a secret shared
@@ -21,7 +18,7 @@ export class ServiceKeyMiddleware implements NestMiddleware {
 
   use(req: Request, res: Response, next: NextFunction): void {
     const expected = process.env.SOS_SERVICE_KEY?.trim() ?? '';
-    const header = req.headers[SERVICE_KEY_HEADER];
+    const header = req.headers['x-service-key'];
     const presented =
       (Array.isArray(header) ? header[0] : header)?.trim() ?? '';
 

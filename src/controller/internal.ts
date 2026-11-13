@@ -24,13 +24,6 @@ import { successResponse } from '../utils/responseUtils';
 const logValue = (value: unknown): string =>
   typeof value === 'string' ? value : (JSON.stringify(value) ?? 'undefined');
 
-const SERVICE_KEY_HEADER = {
-  name: 'X-Service-Key',
-  required: true,
-  description:
-    "Secret shared with the SOS service; must equal this service's SOS_SERVICE_KEY (see ServiceKeyMiddleware).",
-};
-
 /** Wraps a data schema in the `successResponse` envelope. */
 const envelope = (data: Record<string, unknown>) => ({
   type: 'object',
@@ -98,7 +91,12 @@ export class InternalBillingController {
     summary:
       "Check a customer's plan, tier, tokens and expiry before an SOS job",
   })
-  @ApiHeader(SERVICE_KEY_HEADER)
+  @ApiHeader({
+    name: 'X-Service-Key',
+    required: true,
+    description:
+      "Secret shared with the SOS service; must equal this service's SOS_SERVICE_KEY (see ServiceKeyMiddleware).",
+  })
   @ApiQuery({ name: 'userId', description: "The customer's SSO uuid" })
   @ApiOkResponse({ schema: VERIFY_SCHEMA })
   async verify(@Query('userId') userId: unknown) {
@@ -131,7 +129,12 @@ export class InternalBillingController {
   @ApiOperation({
     summary: 'Cut exactly one token after an SOS job completed',
   })
-  @ApiHeader(SERVICE_KEY_HEADER)
+  @ApiHeader({
+    name: 'X-Service-Key',
+    required: true,
+    description:
+      "Secret shared with the SOS service; must equal this service's SOS_SERVICE_KEY (see ServiceKeyMiddleware).",
+  })
   @ApiBody({
     schema: {
       type: 'object',
