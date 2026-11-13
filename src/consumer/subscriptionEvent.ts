@@ -1,3 +1,4 @@
+import { SpanKind } from '@opentelemetry/api';
 import {
   BadRequestException,
   Injectable,
@@ -5,6 +6,7 @@ import {
   OnModuleInit,
 } from '@nestjs/common';
 import { SubscriptionApprovedEvent } from '../entities/subscriptionEvent';
+import { withSpan } from '../graphql/plugin/spanTracing';
 import { BillingService } from '../service/billing';
 import { errorMessage, errorStack } from '../utils/errorUtils';
 import { RabbitMQService } from '../utils/rabbitmqUtils';
@@ -56,7 +58,17 @@ export class SubscriptionEventConsumer implements OnModuleInit {
     try {
       switch (event.eventType) {
         case 'subscription.approved':
-          await this.billingService.recordFromApproval(event);
+          await withSpan(
+            `subscription-event.consume ${event.eventType}`,
+            () => this.billingService.recordFromApproval(event),
+            {
+              kind: SpanKind.CONSUMER,
+              attributes: {
+                'subscription.event_type': event.eventType,
+                'subscription.id': String(event.subscriptionId),
+              },
+            },
+          );
           this.logger.log(`handle success eventType=${event.eventType}`);
           return;
         default:
