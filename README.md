@@ -32,23 +32,23 @@ gateway. Keep `/internal/*` off the public ingress. Both routes need the
 `X-Service-Key` header equal to `SOS_SERVICE_KEY` (unset = 401 for everyone).
 That value is the same on every call, so the caller reads it from its own env
 once and sets it in the HTTP client - not at each call site - exactly as this
-service does when it calls the plan service. `verify` additionally needs
-`X-User-Role`, which varies per customer. `userId` is the customer's SSO
-**uuid**, which SOS gets from SSO verify-token.
+service does when it calls the plan service. `verify` additionally needs a
+`userRole` query parameter, which varies per customer. `userId` is the
+customer's SSO **uuid**, which SOS gets from SSO verify-token.
 
-1. **Before the job** - `GET /internal/billings/verify?userId=<uuid>` cuts
-   nothing. It needs the **`X-User-Role`** header: the customer's SSO role as
-   SOS resolved it, e.g. `GARAGE` (1-64 characters, a letter then
-   `A-Z a-z 0-9 _ -`). Billing keeps no role of its own, so the header is
-   required - missing or blank is `400` - and its value comes back as
+1. **Before the job** - `GET /internal/billings/verify?userId=<uuid>&userRole=<role>`
+   cuts nothing. It needs the **`userRole`** query parameter: the customer's
+   SSO role as SOS resolved it, e.g. `GARAGE` (1-64 characters, a letter then
+   `A-Z a-z 0-9 _ -`). Billing keeps no role of its own on the request, so it
+   is required - missing or blank is `400` - and its value comes back as
    `userRole`, uppercased. `canUse` is `true` only when the latest billing is
    PAID, not expired and has at least 1 token. No paid billing is still `200`,
    with `billingId`/`planId`/`tier` `null` and `canUse: false`.
 
    ```
-   GET /internal/billings/verify?userId=<uuid>
+   GET /internal/billings/verify?userId=<uuid>&userRole=GARAGE
    X-Service-Key: <SOS_SERVICE_KEY>   # from env, set once in the client
-   X-User-Role: GARAGE                # per customer, from SSO verify-token
+   # userRole is per customer, from SSO verify-token
    ```
 
    ```json
@@ -60,13 +60,13 @@ service does when it calls the plan service. `verify` additionally needs
 
    | Status | When (nothing is cut) |
    |---|---|
-   | 400 | `userId` not a uuid; `X-User-Role` missing, blank or malformed |
+   | 400 | `userId` not a uuid; `userRole` missing, blank or malformed |
    | 401 | missing or wrong `X-Service-Key` |
    | 403 | the role does not match the one stored on the customer's billing |
 
    **Role check.** Billing stores the customer's role on the billing row, taken
    from `userRole` on the `subscription.approved` event, and refuses a verify
-   whose header describes a different kind of account. Services spell roles
+   whose `userRole` describes a different kind of account. Services spell roles
    differently - subscription stores `GARAGE`/`MECHANIC`/`CUSTOM`, SOS collapses
    those to `MECHANIC`/`USER` - so the check compares role *families*
    (`src/utils/userRoleUtils.ts`): `GARAGE`, `MECHANIC`, `SINGLE-GARAGE` and

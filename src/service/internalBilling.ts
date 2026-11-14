@@ -28,7 +28,7 @@ import {
   assertRequestId,
   assertUserUuid,
   parseTokenAttemptQuery,
-  parseUserRoleHeader,
+  parseUserRole,
 } from '../utils/inputValidation';
 import { KeyedMutex } from '../utils/keyedMutex';
 import { RabbitMQService } from '../utils/rabbitmqUtils';
@@ -58,9 +58,9 @@ export class InternalBillingService {
 
   /**
    * Read only: cuts nothing. canUse = PAID, not expired, at least 1 token.
-   * userRole is the required X-User-Role header - the customer's SSO role as
-   * SOS resolved it. A caller that omits it is refused (400), and when the
-   * billing row records a role of its own the two must agree (403), so SOS
+   * userRole is the required `userRole` query parameter - the customer's SSO
+   * role as SOS resolved it. A caller that omits it is refused (400), and when
+   * the billing row records a role of its own the two must agree (403), so SOS
    * cannot run a job against a customer it has misidentified.
    */
   async verify(
@@ -68,7 +68,7 @@ export class InternalBillingService {
     callerRole: unknown,
   ): Promise<BillingVerification> {
     assertUserUuid(userId);
-    const userRole = parseUserRoleHeader(callerRole);
+    const userRole = parseUserRole(callerRole);
 
     const snapshot = await this.currentSnapshot(userId);
     this.assertRoleMatches(snapshot, userId, userRole);

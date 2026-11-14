@@ -25,6 +25,7 @@ describe('BillingService', () => {
   const baseBilling: Billing = {
     id: '507f1f77bcf86cd799439011',
     userId: 'user-1',
+    userRole: 'GARAGE',
     subscriptionId: 'sub-1',
     planId: 'plan-1',
     tier: 'Standard',

@@ -145,27 +145,27 @@ export function assertRequestId(value: unknown): asserts value is string {
 const USER_ROLE_PATTERN = /^[A-Za-z][A-Za-z0-9_-]{0,63}$/;
 
 /**
- * The required X-User-Role header on GET /internal/billings/verify: the
- * customer's SSO role as the SOS service resolved it. Billing stores no role
- * of its own, so a missing or blank header is refused rather than guessed.
- * The value is normalised to uppercase, the same way MicroserviceTokenSdk and
- * PlanService treat roles. Note Node joins a repeated header into one
- * comma-separated value, which the pattern below rejects.
+ * The required `userRole` query parameter on GET /internal/billings/verify:
+ * the customer's SSO role as the SOS service resolved it. Billing stores no
+ * role of its own on the request, so a missing or blank value is refused
+ * rather than guessed. The value is normalised to uppercase, the same way
+ * MicroserviceTokenSdk and PlanService treat roles. Note Express turns a
+ * repeated query parameter into an array, which is rejected below.
  */
-export function parseUserRoleHeader(value: unknown): string {
+export function parseUserRole(value: unknown): string {
   if (value === undefined || value === null || value === '') {
-    throw new BadRequestException('X-User-Role is required');
+    throw new BadRequestException('userRole is required');
   }
   if (typeof value !== 'string') {
-    throw new BadRequestException('X-User-Role must be a string');
+    throw new BadRequestException('userRole must be a string');
   }
   const trimmed = value.trim();
   if (trimmed === '') {
-    throw new BadRequestException('X-User-Role is required');
+    throw new BadRequestException('userRole is required');
   }
   if (!USER_ROLE_PATTERN.test(trimmed)) {
     throw new BadRequestException(
-      'X-User-Role must be 1-64 characters: a letter then A-Z a-z 0-9 _ -',
+      'userRole must be 1-64 characters: a letter then A-Z a-z 0-9 _ -',
     );
   }
   return trimmed.toUpperCase();

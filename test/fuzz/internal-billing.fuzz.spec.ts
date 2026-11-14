@@ -30,17 +30,18 @@ silenceLogs();
 const USER = '11cf5fc5-20dc-44c8-a346-6dd3b323dd66';
 const OTHER = '22cf5fc5-20dc-44c8-a346-6dd3b323dd66';
 
-/** X-User-Role is required on verify, so it rides along by default. */
-const roleHeaders = (role = 'GARAGE'): Record<string, string> => ({
-  ...sosKeyHeaders(),
-  'X-User-Role': role,
-});
-
+/** userRole is required on verify, so it rides along by default. */
 const verify = (
   app: INestApplication,
   userId: string,
-  headers: Record<string, string> = roleHeaders(),
-) => http(app).get('/internal/billings/verify').query({ userId }).set(headers);
+  // null leaves the parameter off the query string entirely.
+  userRole: string | null = 'GARAGE',
+  headers: Record<string, string> = sosKeyHeaders(),
+) =>
+  http(app)
+    .get('/internal/billings/verify')
+    .query(userRole === null ? { userId } : { userId, userRole })
+    .set(headers);
 
 const consume = (
   app: INestApplication,
@@ -75,7 +76,7 @@ describe('internal billing routes for the SOS service', () => {
       async (_, headers) => {
         await seedSubscription(world, { userId: USER, tokensGranted: 5 });
 
-        const verified = await verify(app, USER, headers);
+        const verified = await verify(app, USER, 'GARAGE', headers);
         const consumed = await consume(
           app,
           { userId: USER, requestId: 'job-1' },
@@ -116,7 +117,7 @@ describe('internal billing routes for the SOS service', () => {
         tokensGranted: 12,
       });
 
-      const res = await verify(app, USER, roleHeaders(' garage '));
+      const res = await verify(app, USER, ' garage ');
 
       expect(res.status).toBe(200);
       assertEnvelope({ status: res.status, body: res.body });
@@ -136,7 +137,7 @@ describe('internal billing routes for the SOS service', () => {
       });
     });
 
-    it('verify never calls the plan service: the role comes from the header alone', async () => {
+    it('verify never calls the plan service: the role comes from the query alone', async () => {
       await seedSubscription(world, {
         userId: USER,
         planId: 'plan_pro',
@@ -166,34 +167,34 @@ describe('internal billing routes for the SOS service', () => {
     });
 
     it.each([
-      ['missing', sosKeyHeaders()],
-      ['blank', roleHeaders('')],
-      ['only whitespace', roleHeaders('   ')],
-    ])('a %s X-User-Role is refused with 400', async (_, headers) => {
+      ['missing', null],
+      ['blank', ''],
+      ['only whitespace', '   '],
+    ])('a %s userRole is refused with 400', async (_, role) => {
       await seedSubscription(world, { userId: USER, tokensGranted: 3 });
 
-      const res = await verify(app, USER, headers);
+      const res = await verify(app, USER, role);
 
       expect(res.status).toBe(400);
-      expect(res.body.message).toBe('X-User-Role is required');
+      expect(res.body.message).toBe('userRole is required');
     });
 
     it.each([
       ['has forbidden characters', 'GAR AGE;rm'],
       ['is longer than 64 characters', 'A'.repeat(65)],
       ['starts with a non-letter', '-GARAGE'],
-    ])('an X-User-Role that %s is refused with 400', async (_, role) => {
+    ])('a userRole that %s is refused with 400', async (_, role) => {
       await seedSubscription(world, { userId: USER, tokensGranted: 3 });
 
-      const res = await verify(app, USER, roleHeaders(role));
+      const res = await verify(app, USER, role);
 
       expect(res.status).toBe(400);
       expect(res.body.message).toBe(
-        'X-User-Role must be 1-64 characters: a letter then A-Z a-z 0-9 _ -',
+        'userRole must be 1-64 characters: a letter then A-Z a-z 0-9 _ -',
       );
     });
 
-    it('a bad userId is reported before the missing role header', async () => {
+    it('a bad userId is reported before the missing role', async () => {
       const res = await http(app)
         .get('/internal/billings/verify')
         .query({ userId: 'user-1' })
@@ -203,10 +204,10 @@ describe('internal billing routes for the SOS service', () => {
       expect(res.body.message).toBe('userId must be a valid uuid');
     });
 
-    it('a refused role header cuts nothing and reaches no billing row', async () => {
+    it('a refused role cuts nothing and reaches no billing row', async () => {
       await seedSubscription(world, { userId: USER, tokensGranted: 3 });
 
-      await verify(app, USER, sosKeyHeaders());
+      await verify(app, USER, null);
 
       expect(balanceOf(world)).toBe(3);
     });
@@ -220,7 +221,7 @@ describe('internal billing routes for the SOS service', () => {
 
       expect(billingRows(world)[0].userRole).toBe('GARAGE');
 
-      const res = await verify(app, USER, roleHeaders('garage'));
+      const res = await verify(app, USER, 'garage');
 
       expect(res.status).toBe(200);
       expect(res.body.data).toMatchObject({ userRole: 'GARAGE', canUse: true });
@@ -242,7 +243,7 @@ describe('internal billing routes for the SOS service', () => {
           tokensGranted: 3,
         });
 
-        const res = await verify(app, USER, roleHeaders(presented));
+        const res = await verify(app, USER, presented);
 
         expect(res.status).toBe(200);
         expect(res.body.data).toMatchObject({
@@ -264,7 +265,7 @@ describe('internal billing routes for the SOS service', () => {
           tokensGranted: 3,
         });
 
-        const res = await verify(app, USER, roleHeaders(presented));
+        const res = await verify(app, USER, presented);
 
         expect(res.status).toBe(403);
         expect(res.body.message).toBe(
@@ -281,8 +282,8 @@ describe('internal billing routes for the SOS service', () => {
         tokensGranted: 3,
       });
 
-      const same = await verify(app, USER, roleHeaders('auditor'));
-      const other = await verify(app, USER, roleHeaders('MECHANIC'));
+      const same = await verify(app, USER, 'auditor');
+      const other = await verify(app, USER, 'MECHANIC');
 
       expect(same.status).toBe(200);
       expect(other.status).toBe(403);
@@ -293,7 +294,7 @@ describe('internal billing routes for the SOS service', () => {
 
       expect(billingRows(world)[0].userRole).toBeUndefined();
 
-      const res = await verify(app, USER, roleHeaders('ANYTHING'));
+      const res = await verify(app, USER, 'ANYTHING');
 
       expect(res.status).toBe(200);
       expect(res.body.data).toMatchObject({
@@ -351,7 +352,7 @@ describe('internal billing routes for the SOS service', () => {
     });
 
     it.each([
-      ['missing', undefined],
+      ['missing', null],
       ['not a uuid', 'user-1'],
       ['an operator injection', '{"$ne":null}'],
     ])('a %s userId is refused with 400', async (_, userId) => {
