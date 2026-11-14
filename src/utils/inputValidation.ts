@@ -92,6 +92,7 @@ export function assertValidApprovalEvent(event: unknown): void {
   requireString(body.userId, 'userId');
   requireString(body.currency, 'currency');
   requireAmount(body.amount);
+  optionalString(body.userRole, 'userRole');
   if (typeof body.planId !== 'string') {
     throw new BadRequestException('planId must be a string');
   }
@@ -139,6 +140,35 @@ export function assertRequestId(value: unknown): asserts value is string {
       'requestId must be 1-128 characters of A-Z a-z 0-9 _ . : -',
     );
   }
+}
+
+const USER_ROLE_PATTERN = /^[A-Za-z][A-Za-z0-9_-]{0,63}$/;
+
+/**
+ * The required `userRole` query parameter on GET /internal/billings/verify:
+ * the customer's SSO role as the SOS service resolved it. Billing stores no
+ * role of its own on the request, so a missing or blank value is refused
+ * rather than guessed. The value is normalised to uppercase, the same way
+ * MicroserviceTokenSdk and PlanService treat roles. Note Express turns a
+ * repeated query parameter into an array, which is rejected below.
+ */
+export function parseUserRole(value: unknown): string {
+  if (value === undefined || value === null || value === '') {
+    throw new BadRequestException('userRole is required');
+  }
+  if (typeof value !== 'string') {
+    throw new BadRequestException('userRole must be a string');
+  }
+  const trimmed = value.trim();
+  if (trimmed === '') {
+    throw new BadRequestException('userRole is required');
+  }
+  if (!USER_ROLE_PATTERN.test(trimmed)) {
+    throw new BadRequestException(
+      'userRole must be 1-64 characters: a letter then A-Z a-z 0-9 _ -',
+    );
+  }
+  return trimmed.toUpperCase();
 }
 
 const MAX_PAGE_SIZE = 100;

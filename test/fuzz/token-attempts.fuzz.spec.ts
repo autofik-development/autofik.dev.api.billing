@@ -173,7 +173,7 @@ describe('token attempt log', () => {
 
       await http(app)
         .get('/internal/billings/verify')
-        .query({ userId: USER })
+        .query({ userId: USER, userRole: 'GARAGE' })
         .set(sosKeyHeaders());
 
       expect(rows(world)).toHaveLength(0);

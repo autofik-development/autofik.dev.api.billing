@@ -16,6 +16,14 @@ export class BillingEntity {
   @Column()
   userId!: string;
 
+  /**
+   * The customer's SSO role when this billing was created (e.g. GARAGE).
+   * Optional: rows created before roles were recorded have none, and billing
+   * cannot invent one for them.
+   */
+  @Column()
+  userRole!: string;
+
   @Column({ nullable: true })
   subscriptionId?: string;
 
@@ -90,6 +98,7 @@ export class BillingEntity {
 export interface Billing {
   id: string;
   userId: string;
+  userRole: string;
   subscriptionId?: string;
   planId?: string;
   tier?: string;
@@ -114,6 +123,7 @@ export interface Billing {
 
 export interface CreateBillingInput {
   userId: string;
+  userRole?: string;
   subscriptionId?: string;
   planId?: string;
   tier?: string;
@@ -160,6 +170,7 @@ export interface SubscriptionSummary {
 
 export interface CreateBillingRequestInput {
   userId: string;
+  userRole?: string;
   subscriptionId: string;
   planId: string;
   tier: string;

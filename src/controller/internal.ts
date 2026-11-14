@@ -35,23 +35,6 @@ const envelope = (data: Record<string, unknown>) => ({
   },
 });
 
-const VERIFY_SCHEMA = envelope({
-  type: 'object',
-  properties: {
-    userId: { type: 'string', example: '11cf5fc5-20dc-44c8-a346-6dd3b323dd66' },
-    billingId: { type: 'string', nullable: true },
-    planId: { type: 'string', nullable: true },
-    tier: { type: 'string', nullable: true },
-    tokenBalance: { type: 'number', example: 12 },
-    expired: { type: 'boolean', example: false },
-    canUse: {
-      type: 'boolean',
-      example: true,
-      description: 'true only when PAID, not expired and tokenBalance >= 1',
-    },
-  },
-});
-
 const CONSUME_SCHEMA = envelope({
   type: 'object',
   properties: {
@@ -87,26 +70,20 @@ export class InternalBillingController {
   ) {}
 
   @Get('verify')
-  @ApiOperation({
-    summary:
-      "Check a customer's plan, tier, tokens and expiry before an SOS job",
-  })
-  @ApiHeader({
-    name: 'X-Service-Key',
-    required: true,
-    description:
-      "Secret shared with the SOS service; must equal this service's SOS_SERVICE_KEY (see ServiceKeyMiddleware).",
-  })
-  @ApiQuery({ name: 'userId', description: "The customer's SSO uuid" })
-  @ApiOkResponse({ schema: VERIFY_SCHEMA })
-  async verify(@Query('userId') userId: unknown) {
+  async verify(
+    @Query('userId') userId: string,
+    @Query('userRole') userRole: string,
+  ) {
     this.logger.log(`verify start userId=${logValue(userId)}`);
 
     try {
-      const verification = await this.internalBillingService.verify(userId);
+      const verification = await this.internalBillingService.verify(
+        userId,
+        userRole,
+      );
 
       this.logger.log(
-        `verify success userId=${verification.userId} canUse=${verification.canUse}`,
+        `verify success userId=${verification.userId} canUse=${verification.canUse} userRole=${verification.userRole ?? 'none'}`,
       );
 
       return successResponse(

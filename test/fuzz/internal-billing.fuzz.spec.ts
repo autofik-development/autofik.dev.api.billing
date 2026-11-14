@@ -30,11 +30,18 @@ silenceLogs();
 const USER = '11cf5fc5-20dc-44c8-a346-6dd3b323dd66';
 const OTHER = '22cf5fc5-20dc-44c8-a346-6dd3b323dd66';
 
+/** userRole is required on verify, so it rides along by default. */
 const verify = (
   app: INestApplication,
   userId: string,
-  headers = sosKeyHeaders(),
-) => http(app).get('/internal/billings/verify').query({ userId }).set(headers);
+  // null leaves the parameter off the query string entirely.
+  userRole: string | null = 'GARAGE',
+  headers: Record<string, string> = sosKeyHeaders(),
+) =>
+  http(app)
+    .get('/internal/billings/verify')
+    .query(userRole === null ? { userId } : { userId, userRole })
+    .set(headers);
 
 const consume = (
   app: INestApplication,
@@ -69,7 +76,7 @@ describe('internal billing routes for the SOS service', () => {
       async (_, headers) => {
         await seedSubscription(world, { userId: USER, tokensGranted: 5 });
 
-        const verified = await verify(app, USER, headers);
+        const verified = await verify(app, USER, 'GARAGE', headers);
         const consumed = await consume(
           app,
           { userId: USER, requestId: 'job-1' },
@@ -102,7 +109,7 @@ describe('internal billing routes for the SOS service', () => {
   });
 
   describe('GET /internal/billings/verify', () => {
-    it('an active plan with tokens can be used', async () => {
+    it('an active plan with tokens can be used; the role is echoed uppercased', async () => {
       await seedSubscription(world, {
         userId: USER,
         planId: 'plan_pro',
@@ -110,7 +117,7 @@ describe('internal billing routes for the SOS service', () => {
         tokensGranted: 12,
       });
 
-      const res = await verify(app, USER);
+      const res = await verify(app, USER, ' garage ');
 
       expect(res.status).toBe(200);
       assertEnvelope({ status: res.status, body: res.body });
@@ -123,13 +130,27 @@ describe('internal billing routes for the SOS service', () => {
         billingId: expect.any(String),
         planId: 'plan_pro',
         tier: 'Pro',
+        userRole: 'GARAGE',
         tokenBalance: 12,
         expired: false,
         canUse: true,
       });
     });
 
-    it('no paid billing: 200 with canUse false and null plan fields', async () => {
+    it('verify never calls the plan service: the role comes from the query alone', async () => {
+      await seedSubscription(world, {
+        userId: USER,
+        planId: 'plan_pro',
+        tokensGranted: 3,
+      });
+
+      await verify(app, USER);
+      await verify(app, USER);
+
+      expect(world.planApi.requests).toHaveLength(0);
+    });
+
+    it('no paid billing: 200 with canUse false, null plan fields, role echoed', async () => {
       const res = await verify(app, USER);
 
       expect(res.status).toBe(200);
@@ -138,9 +159,147 @@ describe('internal billing routes for the SOS service', () => {
         billingId: null,
         planId: null,
         tier: null,
+        userRole: 'GARAGE',
         tokenBalance: 0,
         expired: false,
         canUse: false,
+      });
+    });
+
+    it.each([
+      ['missing', null],
+      ['blank', ''],
+      ['only whitespace', '   '],
+    ])('a %s userRole is refused with 400', async (_, role) => {
+      await seedSubscription(world, { userId: USER, tokensGranted: 3 });
+
+      const res = await verify(app, USER, role);
+
+      expect(res.status).toBe(400);
+      expect(res.body.message).toBe('userRole is required');
+    });
+
+    it.each([
+      ['has forbidden characters', 'GAR AGE;rm'],
+      ['is longer than 64 characters', 'A'.repeat(65)],
+      ['starts with a non-letter', '-GARAGE'],
+    ])('a userRole that %s is refused with 400', async (_, role) => {
+      await seedSubscription(world, { userId: USER, tokensGranted: 3 });
+
+      const res = await verify(app, USER, role);
+
+      expect(res.status).toBe(400);
+      expect(res.body.message).toBe(
+        'userRole must be 1-64 characters: a letter then A-Z a-z 0-9 _ -',
+      );
+    });
+
+    it('a bad userId is reported before the missing role', async () => {
+      const res = await http(app)
+        .get('/internal/billings/verify')
+        .query({ userId: 'user-1' })
+        .set(sosKeyHeaders());
+
+      expect(res.status).toBe(400);
+      expect(res.body.message).toBe('userId must be a valid uuid');
+    });
+
+    it('a refused role cuts nothing and reaches no billing row', async () => {
+      await seedSubscription(world, { userId: USER, tokensGranted: 3 });
+
+      await verify(app, USER, null);
+
+      expect(balanceOf(world)).toBe(3);
+    });
+
+    it('the role on the approval event is stored and accepted', async () => {
+      await seedSubscription(world, {
+        userId: USER,
+        userRole: 'GARAGE',
+        tokensGranted: 3,
+      });
+
+      expect(billingRows(world)[0].userRole).toBe('GARAGE');
+
+      const res = await verify(app, USER, 'garage');
+
+      expect(res.status).toBe(200);
+      expect(res.body.data).toMatchObject({ userRole: 'GARAGE', canUse: true });
+    });
+
+    // SOS collapses GARAGE into MECHANIC and CUSTOM/CUSTOMER into USER before
+    // it calls, so these spellings must not be read as a different customer.
+    it.each([
+      ['GARAGE', 'MECHANIC'],
+      ['MECHANIC', 'GARAGE'],
+      ['CUSTOM', 'USER'],
+      ['CUSTOM', 'CUSTOMER'],
+    ])(
+      'a %s subscription accepts the %s role SOS sends',
+      async (stored, presented) => {
+        await seedSubscription(world, {
+          userId: USER,
+          userRole: stored,
+          tokensGranted: 3,
+        });
+
+        const res = await verify(app, USER, presented);
+
+        expect(res.status).toBe(200);
+        expect(res.body.data).toMatchObject({
+          userRole: presented.toUpperCase(),
+          canUse: true,
+        });
+      },
+    );
+
+    it.each([
+      ['GARAGE', 'USER'],
+      ['CUSTOM', 'MECHANIC'],
+    ])(
+      'a %s subscription refuses a %s caller with 403, cutting nothing',
+      async (stored, presented) => {
+        await seedSubscription(world, {
+          userId: USER,
+          userRole: stored,
+          tokensGranted: 3,
+        });
+
+        const res = await verify(app, USER, presented);
+
+        expect(res.status).toBe(403);
+        expect(res.body.message).toBe(
+          "User role does not match this customer's billing",
+        );
+        expect(balanceOf(world)).toBe(3);
+      },
+    );
+
+    it('a role billing does not know must match literally', async () => {
+      await seedSubscription(world, {
+        userId: USER,
+        userRole: 'AUDITOR',
+        tokensGranted: 3,
+      });
+
+      const same = await verify(app, USER, 'auditor');
+      const other = await verify(app, USER, 'MECHANIC');
+
+      expect(same.status).toBe(200);
+      expect(other.status).toBe(403);
+    });
+
+    it('a billing row with no stored role is let through: legacy rows still work', async () => {
+      await seedSubscription(world, { userId: USER, tokensGranted: 3 });
+
+      expect(billingRows(world)[0].userRole).toBeUndefined();
+
+      const res = await verify(app, USER, 'ANYTHING');
+
+      expect(res.status).toBe(200);
+      expect(res.body.data).toMatchObject({
+        userRole: 'ANYTHING',
+        canUse: true,
       });
     });
 
@@ -193,7 +352,7 @@ describe('internal billing routes for the SOS service', () => {
     });
 
     it.each([
-      ['missing', undefined],
+      ['missing', null],
       ['not a uuid', 'user-1'],
       ['an operator injection', '{"$ne":null}'],
     ])('a %s userId is refused with 400', async (_, userId) => {

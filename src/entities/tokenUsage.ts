@@ -65,6 +65,11 @@ export interface BillingVerification {
   billingId: string | null;
   planId: string | null;
   tier: string | null;
+  /**
+   * The customer's role (e.g. GARAGE), echoed from the required `userRole`
+   * query parameter, uppercased. Informational: it never changes canUse.
+   */
+  userRole: string;
   tokenBalance: number;
   expired: boolean;
   canUse: boolean;

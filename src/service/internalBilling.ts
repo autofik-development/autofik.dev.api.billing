@@ -28,10 +28,12 @@ import {
   assertRequestId,
   assertUserUuid,
   parseTokenAttemptQuery,
+  parseUserRole,
 } from '../utils/inputValidation';
 import { KeyedMutex } from '../utils/keyedMutex';
 import { RabbitMQService } from '../utils/rabbitmqUtils';
 import { RedisService } from '../utils/redisUtils';
+import { rolesMatch } from '../utils/userRoleUtils';
 import { ACTIVE_SNAPSHOT_STATUSES, billingCacheKey } from './billing';
 
 /**
@@ -54,17 +56,30 @@ export class InternalBillingService {
     private readonly rabbitMQService: RabbitMQService,
   ) {}
 
-  /** Read only: cuts nothing. canUse = PAID, not expired, at least 1 token. */
-  async verify(userId: unknown): Promise<BillingVerification> {
+  /**
+   * Read only: cuts nothing. canUse = PAID, not expired, at least 1 token.
+   * userRole is the required `userRole` query parameter - the customer's SSO
+   * role as SOS resolved it. A caller that omits it is refused (400), and when
+   * the billing row records a role of its own the two must agree (403), so SOS
+   * cannot run a job against a customer it has misidentified.
+   */
+  async verify(
+    userId: unknown,
+    callerRole: unknown,
+  ): Promise<BillingVerification> {
     assertUserUuid(userId);
+    const userRole = parseUserRole(callerRole);
 
     const snapshot = await this.currentSnapshot(userId);
+    this.assertRoleMatches(snapshot, userId, userRole);
+
     if (!snapshot) {
       return {
         userId,
         billingId: null,
         planId: null,
         tier: null,
+        userRole,
         tokenBalance: 0,
         expired: false,
         canUse: false,
@@ -79,10 +94,36 @@ export class InternalBillingService {
       billingId: snapshot.id,
       planId: snapshot.planId ?? null,
       tier: snapshot.tier ?? null,
+      userRole,
       tokenBalance,
       expired,
       canUse: snapshot.status === 'PAID' && !expired && tokenBalance >= 1,
     };
+  }
+
+  /**
+   * The role SOS presents must describe the same kind of account as the one
+   * stored on the customer's billing. Spellings differ between services, so
+   * the comparison is by role family (see rolesMatch). Rows created before
+   * billing recorded a role have none: those cannot be checked, so they are
+   * let through rather than locking out every existing customer on deploy.
+   */
+  private assertRoleMatches(
+    snapshot: Billing | undefined,
+    userId: string,
+    userRole: string,
+  ): void {
+    const storedRole = snapshot?.userRole;
+    if (!storedRole || rolesMatch(storedRole, userRole)) {
+      return;
+    }
+
+    this.logger.warn(
+      `verify role mismatch userId=${userId} billingId=${snapshot?.id ?? 'none'} presented=${userRole} stored=${storedRole}`,
+    );
+    throw new ForbiddenException(
+      "User role does not match this customer's billing",
+    );
   }
 
   /**

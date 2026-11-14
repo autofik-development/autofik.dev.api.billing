@@ -20,6 +20,7 @@ export class BillingRepository {
   async create(input: CreateBillingInput): Promise<Billing> {
     const billing = this.billingRepository.create({
       userId: input.userId,
+      userRole: input.userRole,
       subscriptionId: input.subscriptionId,
       planId: input.planId,
       tier: input.tier,
@@ -56,6 +57,7 @@ export class BillingRepository {
 
     const billing = this.billingRepository.create({
       userId: input.userId,
+      userRole: input.userRole,
       subscriptionId: input.subscriptionId,
       planId: input.planId,
       tier: input.tier,
@@ -88,6 +90,7 @@ export class BillingRepository {
   async createRequest(input: CreateBillingRequestInput): Promise<Billing> {
     const billing = this.billingRepository.create({
       userId: input.userId,
+      userRole: input.userRole,
       subscriptionId: input.subscriptionId,
       planId: input.planId,
       tier: input.tier,
@@ -299,6 +302,7 @@ export class BillingRepository {
     return {
       id: billing.id.toHexString(),
       userId: billing.userId,
+      userRole: billing.userRole,
       subscriptionId: billing.subscriptionId,
       planId: billing.planId,
       tier: billing.tier,

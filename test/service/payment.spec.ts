@@ -21,6 +21,7 @@ describe('PaymentService', () => {
   const pendingBilling: Billing = {
     id: validBillingId,
     userId: 'user-1',
+    userRole: 'GARAGE',
     subscriptionId: 'sub-1',
     planId: 'plan-1',
     tier: 'Standard',
