@@ -192,6 +192,116 @@ describe('internal billing routes for the SOS service', () => {
       expect(res.body.data).toMatchObject({ userRole: null, canUse: true });
     });
 
+    it('X-User-Role header wins, is uppercased, and skips the catalog entirely', async () => {
+      await seedSubscription(world, { userId: USER, tokensGranted: 3 });
+
+      const res = await verify(app, USER, {
+        ...sosKeyHeaders(),
+        'X-User-Role': ' garage ',
+      });
+
+      expect(res.status).toBe(200);
+      expect(res.body.data).toMatchObject({ userRole: 'GARAGE', canUse: true });
+      expect(world.planApi.requests).toHaveLength(0);
+    });
+
+    it('X-User-Role is echoed even when the user has no billing', async () => {
+      const res = await verify(app, USER, {
+        ...sosKeyHeaders(),
+        'X-User-Role': 'GARAGE',
+      });
+
+      expect(res.status).toBe(200);
+      expect(res.body.data).toMatchObject({
+        billingId: null,
+        userRole: 'GARAGE',
+        canUse: false,
+      });
+    });
+
+    it('a blank X-User-Role falls back to the plan catalog', async () => {
+      await seedSubscription(world, {
+        userId: USER,
+        planId: 'plan_pro',
+        tokensGranted: 3,
+      });
+      world.planApi.respondWithPlans([
+        makeCatalogPlan({ id: 'plan_pro', userRole: 'GARAGE' }),
+      ]);
+
+      const res = await verify(app, USER, {
+        ...sosKeyHeaders(),
+        'X-User-Role': '   ',
+      });
+
+      expect(res.body.data).toMatchObject({ userRole: 'GARAGE' });
+    });
+
+    it.each([
+      ['has forbidden characters', 'GAR AGE;rm'],
+      ['is longer than 64 characters', 'A'.repeat(65)],
+      ['starts with a non-letter', '-GARAGE'],
+    ])('an X-User-Role that %s is refused with 400', async (_, role) => {
+      await seedSubscription(world, { userId: USER, tokensGranted: 3 });
+
+      const res = await verify(app, USER, {
+        ...sosKeyHeaders(),
+        'X-User-Role': role,
+      });
+
+      expect(res.status).toBe(400);
+      expect(res.body.message).toBe(
+        'X-User-Role must be 1-64 characters: a letter then A-Z a-z 0-9 _ -',
+      );
+    });
+
+    it('without the header the catalog role is cached: one fetch for repeated verifies', async () => {
+      await seedSubscription(world, {
+        userId: USER,
+        planId: 'plan_pro',
+        tokensGranted: 3,
+      });
+      world.planApi.respondWithPlans([
+        makeCatalogPlan({ id: 'plan_pro', userRole: 'GARAGE' }),
+      ]);
+
+      const first = await verify(app, USER);
+      const second = await verify(app, USER);
+
+      expect(first.body.data).toMatchObject({ userRole: 'GARAGE' });
+      expect(second.body.data).toMatchObject({ userRole: 'GARAGE' });
+      expect(world.planApi.requests).toHaveLength(1);
+    });
+
+    it('Redis down: the role still resolves from the catalog, uncached', async () => {
+      await seedSubscription(world, {
+        userId: USER,
+        planId: 'plan_pro',
+        tokensGranted: 3,
+      });
+      world.planApi.respondWithPlans([
+        makeCatalogPlan({ id: 'plan_pro', userRole: 'GARAGE' }),
+      ]);
+      world.redis.mode = 'down';
+
+      const res = await verify(app, USER);
+
+      expect(res.status).toBe(200);
+      expect(res.body.data).toMatchObject({ userRole: 'GARAGE', canUse: true });
+    });
+
+    it('a failed catalog lookup is cached too: no per-request fetch during an outage', async () => {
+      await seedSubscription(world, { userId: USER, tokensGranted: 3 });
+      world.planApi.next = 'network-error';
+
+      const first = await verify(app, USER);
+      const second = await verify(app, USER);
+
+      expect(first.body.data).toMatchObject({ userRole: null, canUse: true });
+      expect(second.body.data).toMatchObject({ userRole: null, canUse: true });
+      expect(world.planApi.requests).toHaveLength(1);
+    });
+
     it('another user has a plan: this user still has none', async () => {
       await seedSubscription(world, { userId: OTHER, tokensGranted: 5 });
 

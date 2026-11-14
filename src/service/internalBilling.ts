@@ -28,12 +28,21 @@ import {
   assertRequestId,
   assertUserUuid,
   parseTokenAttemptQuery,
+  parseUserRoleHeader,
 } from '../utils/inputValidation';
 import { KeyedMutex } from '../utils/keyedMutex';
 import { RabbitMQService } from '../utils/rabbitmqUtils';
 import { RedisService } from '../utils/redisUtils';
 import { ACTIVE_SNAPSHOT_STATUSES, billingCacheKey } from './billing';
 import { PlanService } from './plan';
+
+// Plans change on admin action, so a resolved role can live a while; a failed
+// lookup is retried sooner but still not on every request while the catalog
+// is down.
+const PLAN_ROLE_CACHE_TTL_SECONDS = 300;
+const PLAN_ROLE_FAILURE_TTL_SECONDS = 30;
+
+const planRoleCacheKey = (planId: string): string => `plan:role:${planId}`;
 
 /**
  * What the SOS service calls, server to server (see ServiceKeyMiddleware):
@@ -56,9 +65,17 @@ export class InternalBillingService {
     private readonly planService: PlanService,
   ) {}
 
-  /** Read only: cuts nothing. canUse = PAID, not expired, at least 1 token. */
-  async verify(userId: unknown): Promise<BillingVerification> {
+  /**
+   * Read only: cuts nothing. canUse = PAID, not expired, at least 1 token.
+   * callerRole is the optional X-User-Role header: the customer's SSO role as
+   * SOS resolved it, which wins over the plan-catalog fallback.
+   */
+  async verify(
+    userId: unknown,
+    callerRole?: unknown,
+  ): Promise<BillingVerification> {
     assertUserUuid(userId);
+    const headerRole = parseUserRoleHeader(callerRole);
 
     const snapshot = await this.currentSnapshot(userId);
     if (!snapshot) {
@@ -67,7 +84,7 @@ export class InternalBillingService {
         billingId: null,
         planId: null,
         tier: null,
-        userRole: null,
+        userRole: headerRole,
         tokenBalance: 0,
         expired: false,
         canUse: false,
@@ -82,16 +99,19 @@ export class InternalBillingService {
       billingId: snapshot.id,
       planId: snapshot.planId ?? null,
       tier: snapshot.tier ?? null,
-      userRole: await this.lookupUserRole(snapshot.planId),
+      userRole: headerRole ?? (await this.lookupUserRole(snapshot.planId)),
       tokenBalance,
       expired,
       canUse: snapshot.status === 'PAID' && !expired && tokenBalance >= 1,
     };
   }
 
-  // Billing rows don't snapshot the plan's role, so it is read live from the
-  // plan catalog. The role is informational: a missing plan or an unreachable
-  // catalog must not fail verify (canUse is decided from local data alone).
+  // Billing rows don't snapshot the plan's role, so when SOS omits X-User-Role
+  // it is read from the plan catalog through a short Redis cache (plans change
+  // on admin action, not per job - verify must not put a full-catalog fetch on
+  // every SOS job, nor stall repeatedly while the catalog is down). The role is
+  // informational: a missing plan or an unreachable catalog must not fail
+  // verify (canUse is decided from local data alone).
   private async lookupUserRole(
     planId: string | undefined,
   ): Promise<string | null> {
@@ -99,14 +119,60 @@ export class InternalBillingService {
       return null;
     }
 
+    const cacheKey = planRoleCacheKey(planId);
+    const cached = await this.readCachedRole(cacheKey);
+    if (cached !== undefined) {
+      return cached;
+    }
+
     try {
       const plan = await this.planService.getPlan(planId);
-      return plan.userRole ?? null;
+      const role = plan.userRole ?? null;
+      await this.writeCachedRole(cacheKey, role, PLAN_ROLE_CACHE_TTL_SECONDS);
+      return role;
     } catch (error) {
       this.logger.warn(
-        `verify could not resolve userRole planId=${planId}: ${errorMessage(error)}`,
+        `verify could not resolve userRole planId=${loggedValue(planId) ?? 'none'}: ${errorMessage(error)}`,
       );
+      await this.writeCachedRole(cacheKey, null, PLAN_ROLE_FAILURE_TTL_SECONDS);
       return null;
+    }
+  }
+
+  // undefined = cache miss; null = cached "this plan has no role" (or the last
+  // lookup failed), so a role-less plan is a hit instead of a repeated fetch.
+  private async readCachedRole(
+    key: string,
+  ): Promise<string | null | undefined> {
+    try {
+      const cached = await this.redisService.get<unknown>(key);
+      if (cached === null || typeof cached !== 'object') {
+        return undefined;
+      }
+      if (!('userRole' in cached)) {
+        return undefined;
+      }
+      const role: unknown = cached.userRole;
+      return typeof role === 'string' ? role : null;
+    } catch (error) {
+      this.logger.warn(
+        `Plan role cache read failed key=${key}: ${errorMessage(error)}`,
+      );
+      return undefined;
+    }
+  }
+
+  private async writeCachedRole(
+    key: string,
+    role: string | null,
+    ttlSeconds: number,
+  ): Promise<void> {
+    try {
+      await this.redisService.set(key, { userRole: role }, ttlSeconds);
+    } catch (error) {
+      this.logger.warn(
+        `Plan role cache write failed key=${key}: ${errorMessage(error)}`,
+      );
     }
   }
 

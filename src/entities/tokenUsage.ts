@@ -66,9 +66,10 @@ export interface BillingVerification {
   planId: string | null;
   tier: string | null;
   /**
-   * The plan's user role from the plan catalog (e.g. GARAGE). Informational
-   * only: null when the user has no plan, the plan carries no role, or the
-   * catalog could not be read - never a reason to block the job.
+   * The customer's role (e.g. GARAGE): the X-User-Role header as SOS sent it,
+   * or, when the header is absent, the plan catalog's role for the current
+   * plan (cached). Informational only: null when neither source knows a role -
+   * never a reason to block the job.
    */
   userRole: string | null;
   tokenBalance: number;

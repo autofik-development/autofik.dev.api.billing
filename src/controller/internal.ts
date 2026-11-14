@@ -2,6 +2,7 @@ import {
   Body,
   Controller,
   Get,
+  Headers,
   HttpCode,
   Logger,
   Post,
@@ -47,7 +48,7 @@ const VERIFY_SCHEMA = envelope({
       nullable: true,
       example: 'GARAGE',
       description:
-        "The plan's user role from the plan catalog. Informational: null when there is no plan, the plan has no role, or the catalog is unreachable.",
+        "The customer's role: the X-User-Role header when SOS sends it, else the plan catalog's role for the current plan (cached briefly). Informational: null when neither source knows a role.",
     },
     tokenBalance: { type: 'number', example: 12 },
     expired: { type: 'boolean', example: false },
@@ -104,16 +105,28 @@ export class InternalBillingController {
     description:
       "Secret shared with the SOS service; must equal this service's SOS_SERVICE_KEY (see ServiceKeyMiddleware).",
   })
+  @ApiHeader({
+    name: 'X-User-Role',
+    required: false,
+    description:
+      "The customer's SSO role as SOS resolved it (e.g. GARAGE). When sent it is returned as userRole; when absent, userRole falls back to the plan catalog's role for the customer's current plan.",
+  })
   @ApiQuery({ name: 'userId', description: "The customer's SSO uuid" })
   @ApiOkResponse({ schema: VERIFY_SCHEMA })
-  async verify(@Query('userId') userId: unknown) {
+  async verify(
+    @Query('userId') userId: unknown,
+    @Headers('x-user-role') userRole?: string,
+  ) {
     this.logger.log(`verify start userId=${logValue(userId)}`);
 
     try {
-      const verification = await this.internalBillingService.verify(userId);
+      const verification = await this.internalBillingService.verify(
+        userId,
+        userRole,
+      );
 
       this.logger.log(
-        `verify success userId=${verification.userId} canUse=${verification.canUse}`,
+        `verify success userId=${verification.userId} canUse=${verification.canUse} userRole=${verification.userRole ?? 'none'}`,
       );
 
       return successResponse(
