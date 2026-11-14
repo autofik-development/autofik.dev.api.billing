@@ -144,21 +144,23 @@ export function assertRequestId(value: unknown): asserts value is string {
 const USER_ROLE_PATTERN = /^[A-Za-z][A-Za-z0-9_-]{0,63}$/;
 
 /**
- * Optional X-User-Role header on GET /internal/billings/verify: the customer's
- * SSO role as the SOS service resolved it. Absent or blank means "not sent"
- * (null); anything present must be a sane role token and is normalised to
- * uppercase, the same way MicroserviceTokenSdk and PlanService treat roles.
+ * The required X-User-Role header on GET /internal/billings/verify: the
+ * customer's SSO role as the SOS service resolved it. Billing stores no role
+ * of its own, so a missing or blank header is refused rather than guessed.
+ * The value is normalised to uppercase, the same way MicroserviceTokenSdk and
+ * PlanService treat roles. Note Node joins a repeated header into one
+ * comma-separated value, which the pattern below rejects.
  */
-export function parseUserRoleHeader(value: unknown): string | null {
+export function parseUserRoleHeader(value: unknown): string {
   if (value === undefined || value === null || value === '') {
-    return null;
+    throw new BadRequestException('X-User-Role is required');
   }
   if (typeof value !== 'string') {
     throw new BadRequestException('X-User-Role must be a string');
   }
   const trimmed = value.trim();
   if (trimmed === '') {
-    return null;
+    throw new BadRequestException('X-User-Role is required');
   }
   if (!USER_ROLE_PATTERN.test(trimmed)) {
     throw new BadRequestException(

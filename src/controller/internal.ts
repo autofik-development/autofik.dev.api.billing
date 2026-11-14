@@ -45,10 +45,9 @@ const VERIFY_SCHEMA = envelope({
     tier: { type: 'string', nullable: true },
     userRole: {
       type: 'string',
-      nullable: true,
       example: 'GARAGE',
       description:
-        "The customer's role: the X-User-Role header when SOS sends it, else the plan catalog's role for the current plan (cached briefly). Informational: null when neither source knows a role.",
+        "The customer's role, echoed from the required X-User-Role header (uppercased).",
     },
     tokenBalance: { type: 'number', example: 12 },
     expired: { type: 'boolean', example: false },
@@ -107,9 +106,9 @@ export class InternalBillingController {
   })
   @ApiHeader({
     name: 'X-User-Role',
-    required: false,
+    required: true,
     description:
-      "The customer's SSO role as SOS resolved it (e.g. GARAGE). When sent it is returned as userRole; when absent, userRole falls back to the plan catalog's role for the customer's current plan.",
+      "The customer's SSO role as SOS resolved it, e.g. GARAGE (1-64 characters: a letter then A-Z a-z 0-9 _ -). Required: a missing or blank header is refused with 400, since billing stores no role of its own.",
   })
   @ApiQuery({ name: 'userId', description: "The customer's SSO uuid" })
   @ApiOkResponse({ schema: VERIFY_SCHEMA })
