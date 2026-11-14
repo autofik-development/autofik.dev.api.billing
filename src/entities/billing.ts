@@ -21,8 +21,8 @@ export class BillingEntity {
    * Optional: rows created before roles were recorded have none, and billing
    * cannot invent one for them.
    */
-  @Column({ nullable: true })
-  userRole?: string;
+  @Column()
+  userRole!: string;
 
   @Column({ nullable: true })
   subscriptionId?: string;
@@ -98,7 +98,7 @@ export class BillingEntity {
 export interface Billing {
   id: string;
   userId: string;
-  userRole?: string;
+  userRole: string;
   subscriptionId?: string;
   planId?: string;
   tier?: string;
