@@ -42,6 +42,13 @@ const VERIFY_SCHEMA = envelope({
     billingId: { type: 'string', nullable: true },
     planId: { type: 'string', nullable: true },
     tier: { type: 'string', nullable: true },
+    userRole: {
+      type: 'string',
+      nullable: true,
+      example: 'GARAGE',
+      description:
+        "The plan's user role from the plan catalog. Informational: null when there is no plan, the plan has no role, or the catalog is unreachable.",
+    },
     tokenBalance: { type: 'number', example: 12 },
     expired: { type: 'boolean', example: false },
     canUse: {

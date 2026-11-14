@@ -65,6 +65,12 @@ export interface BillingVerification {
   billingId: string | null;
   planId: string | null;
   tier: string | null;
+  /**
+   * The plan's user role from the plan catalog (e.g. GARAGE). Informational
+   * only: null when the user has no plan, the plan carries no role, or the
+   * catalog could not be read - never a reason to block the job.
+   */
+  userRole: string | null;
   tokenBalance: number;
   expired: boolean;
   canUse: boolean;

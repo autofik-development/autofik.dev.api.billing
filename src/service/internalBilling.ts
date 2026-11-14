@@ -33,6 +33,7 @@ import { KeyedMutex } from '../utils/keyedMutex';
 import { RabbitMQService } from '../utils/rabbitmqUtils';
 import { RedisService } from '../utils/redisUtils';
 import { ACTIVE_SNAPSHOT_STATUSES, billingCacheKey } from './billing';
+import { PlanService } from './plan';
 
 /**
  * What the SOS service calls, server to server (see ServiceKeyMiddleware):
@@ -52,6 +53,7 @@ export class InternalBillingService {
     private readonly tokenAttemptRepository: TokenAttemptRepository,
     private readonly redisService: RedisService,
     private readonly rabbitMQService: RabbitMQService,
+    private readonly planService: PlanService,
   ) {}
 
   /** Read only: cuts nothing. canUse = PAID, not expired, at least 1 token. */
@@ -65,6 +67,7 @@ export class InternalBillingService {
         billingId: null,
         planId: null,
         tier: null,
+        userRole: null,
         tokenBalance: 0,
         expired: false,
         canUse: false,
@@ -79,10 +82,32 @@ export class InternalBillingService {
       billingId: snapshot.id,
       planId: snapshot.planId ?? null,
       tier: snapshot.tier ?? null,
+      userRole: await this.lookupUserRole(snapshot.planId),
       tokenBalance,
       expired,
       canUse: snapshot.status === 'PAID' && !expired && tokenBalance >= 1,
     };
+  }
+
+  // Billing rows don't snapshot the plan's role, so it is read live from the
+  // plan catalog. The role is informational: a missing plan or an unreachable
+  // catalog must not fail verify (canUse is decided from local data alone).
+  private async lookupUserRole(
+    planId: string | undefined,
+  ): Promise<string | null> {
+    if (!planId) {
+      return null;
+    }
+
+    try {
+      const plan = await this.planService.getPlan(planId);
+      return plan.userRole ?? null;
+    } catch (error) {
+      this.logger.warn(
+        `verify could not resolve userRole planId=${planId}: ${errorMessage(error)}`,
+      );
+      return null;
+    }
   }
 
   /**

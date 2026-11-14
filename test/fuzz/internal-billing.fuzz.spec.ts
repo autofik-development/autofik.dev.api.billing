@@ -13,6 +13,7 @@ import {
   createWorld,
   DAY_MS,
   http,
+  makeCatalogPlan,
   seedSubscription,
   silenceLogs,
   sosKeyHeaders,
@@ -102,13 +103,16 @@ describe('internal billing routes for the SOS service', () => {
   });
 
   describe('GET /internal/billings/verify', () => {
-    it('an active plan with tokens can be used', async () => {
+    it('an active plan with tokens can be used; the plan role comes back uppercased', async () => {
       await seedSubscription(world, {
         userId: USER,
         planId: 'plan_pro',
         tier: 'Pro',
         tokensGranted: 12,
       });
+      world.planApi.respondWithPlans([
+        makeCatalogPlan({ id: 'plan_pro', userRole: 'garage' }),
+      ]);
 
       const res = await verify(app, USER);
 
@@ -123,6 +127,7 @@ describe('internal billing routes for the SOS service', () => {
         billingId: expect.any(String),
         planId: 'plan_pro',
         tier: 'Pro',
+        userRole: 'GARAGE',
         tokenBalance: 12,
         expired: false,
         canUse: true,
@@ -138,10 +143,53 @@ describe('internal billing routes for the SOS service', () => {
         billingId: null,
         planId: null,
         tier: null,
+        userRole: null,
         tokenBalance: 0,
         expired: false,
         canUse: false,
       });
+    });
+
+    it('plan missing from the catalog: userRole null, verify still succeeds', async () => {
+      await seedSubscription(world, {
+        userId: USER,
+        planId: 'plan_gone',
+        tokensGranted: 3,
+      });
+      world.planApi.respondWithPlans([]);
+
+      const res = await verify(app, USER);
+
+      expect(res.status).toBe(200);
+      expect(res.body.data).toMatchObject({
+        planId: 'plan_gone',
+        userRole: null,
+        canUse: true,
+      });
+    });
+
+    it('plan catalog unreachable: userRole null, verify still succeeds', async () => {
+      await seedSubscription(world, { userId: USER, tokensGranted: 3 });
+      world.planApi.next = 'network-error';
+
+      const res = await verify(app, USER);
+
+      expect(res.status).toBe(200);
+      expect(res.body.data).toMatchObject({ userRole: null, canUse: true });
+    });
+
+    it('plan without a role in the catalog: userRole null', async () => {
+      await seedSubscription(world, {
+        userId: USER,
+        planId: 'plan_pro',
+        tokensGranted: 3,
+      });
+      world.planApi.respondWithPlans([makeCatalogPlan({ id: 'plan_pro' })]);
+
+      const res = await verify(app, USER);
+
+      expect(res.status).toBe(200);
+      expect(res.body.data).toMatchObject({ userRole: null, canUse: true });
     });
 
     it('another user has a plan: this user still has none', async () => {
@@ -520,6 +568,7 @@ describe('internal billing routes for the SOS service', () => {
                 local.tokenAttemptRepo,
                 local.redis as unknown as RedisService,
                 local.rabbit as unknown as RabbitMQService,
+                local.planService,
               );
               const instances = [local.internalBillingService, replica];
 

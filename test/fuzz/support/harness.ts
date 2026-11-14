@@ -130,6 +130,7 @@ export function createWorld(options: { yields?: number[] } = {}): World {
     tokenAttemptRepo,
     redis as unknown as RedisService,
     rabbit as unknown as RabbitMQService,
+    planService,
   );
   const consumer = new SubscriptionEventConsumer(
     rabbit as unknown as RabbitMQService,
