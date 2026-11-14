@@ -92,6 +92,7 @@ export function assertValidApprovalEvent(event: unknown): void {
   requireString(body.userId, 'userId');
   requireString(body.currency, 'currency');
   requireAmount(body.amount);
+  optionalString(body.userRole, 'userRole');
   if (typeof body.planId !== 'string') {
     throw new BadRequestException('planId must be a string');
   }

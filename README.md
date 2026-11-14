@@ -30,18 +30,51 @@
 SOS calls billing **directly**, server to server - not through the customer
 gateway. Keep `/internal/*` off the public ingress. Both routes need the
 `X-Service-Key` header equal to `SOS_SERVICE_KEY` (unset = 401 for everyone).
-`userId` is the customer's SSO **uuid**, which SOS gets from SSO verify-token.
+That value is the same on every call, so the caller reads it from its own env
+once and sets it in the HTTP client - not at each call site - exactly as this
+service does when it calls the plan service. `verify` additionally needs
+`X-User-Role`, which varies per customer. `userId` is the customer's SSO
+**uuid**, which SOS gets from SSO verify-token.
 
 1. **Before the job** - `GET /internal/billings/verify?userId=<uuid>` cuts
-   nothing. `canUse` is `true` only when the latest billing is PAID, not
-   expired and has at least 1 token. No paid billing is still `200`, with
-   `billingId`/`planId`/`tier` `null` and `canUse: false`.
+   nothing. It needs the **`X-User-Role`** header: the customer's SSO role as
+   SOS resolved it, e.g. `GARAGE` (1-64 characters, a letter then
+   `A-Z a-z 0-9 _ -`). Billing keeps no role of its own, so the header is
+   required - missing or blank is `400` - and its value comes back as
+   `userRole`, uppercased. `canUse` is `true` only when the latest billing is
+   PAID, not expired and has at least 1 token. No paid billing is still `200`,
+   with `billingId`/`planId`/`tier` `null` and `canUse: false`.
+
+   ```
+   GET /internal/billings/verify?userId=<uuid>
+   X-Service-Key: <SOS_SERVICE_KEY>   # from env, set once in the client
+   X-User-Role: GARAGE                # per customer, from SSO verify-token
+   ```
 
    ```json
    { "status": "success", "code": "BILLING_VERIFY_SUCCESS",
      "data": { "userId": "…", "billingId": "…", "planId": "plan_pro", "tier": "Pro",
-               "tokenBalance": 12, "expired": false, "canUse": true } }
+               "userRole": "GARAGE", "tokenBalance": 12, "expired": false,
+               "canUse": true } }
    ```
+
+   | Status | When (nothing is cut) |
+   |---|---|
+   | 400 | `userId` not a uuid; `X-User-Role` missing, blank or malformed |
+   | 401 | missing or wrong `X-Service-Key` |
+   | 403 | the role does not match the one stored on the customer's billing |
+
+   **Role check.** Billing stores the customer's role on the billing row, taken
+   from `userRole` on the `subscription.approved` event, and refuses a verify
+   whose header describes a different kind of account. Services spell roles
+   differently - subscription stores `GARAGE`/`MECHANIC`/`CUSTOM`, SOS collapses
+   those to `MECHANIC`/`USER` - so the check compares role *families*
+   (`src/utils/userRoleUtils.ts`): `GARAGE`, `MECHANIC`, `SINGLE-GARAGE` and
+   `MULTIPLE-GARAGE` are one family, `USER`, `CUSTOM` and `CUSTOMER` the other.
+   A spelling billing does not know must match literally. Rows that carry no
+   role - every row written before this shipped, and any event sent without
+   `userRole` - are let through, so the check only tightens as rows are
+   rewritten by a new approval, renewal or plan change.
 
 2. **After the job completed** - `POST /internal/billings/tokens/consume` with
    `{ "userId": "<uuid>", "requestId": "<SOS job id>" }` cuts exactly one

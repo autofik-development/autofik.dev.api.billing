@@ -31,6 +31,7 @@ import {
 } from '../utils/inputValidation';
 import { KeyedMutex } from '../utils/keyedMutex';
 import { errorMessage } from '../utils/errorUtils';
+import { normaliseRole } from '../utils/userRoleUtils';
 import { assertObjectId } from '../utils/mongoUtils';
 import { RabbitMQService } from '../utils/rabbitmqUtils';
 import { RedisService } from '../utils/redisUtils';
@@ -109,6 +110,7 @@ export class BillingService implements OnModuleInit, OnModuleDestroy {
     const billing = await this.billingRepository.createIfNotExists(
       {
         userId: event.userId,
+        userRole: normaliseRole(event.userRole),
         subscriptionId: event.subscriptionId,
         planId: event.planId,
         tier: event.tier,
@@ -280,6 +282,7 @@ export class BillingService implements OnModuleInit, OnModuleDestroy {
       expAt: expAt.toISOString(),
       amount: plan.price,
       currency: plan.currency ?? snapshot.currency,
+      userRole: snapshot.userRole,
       billingState: 'RENEWAL',
     });
 
@@ -333,6 +336,7 @@ export class BillingService implements OnModuleInit, OnModuleDestroy {
       expAt: expAt.toISOString(),
       amount: plan.price,
       currency: plan.currency ?? snapshot.currency,
+      userRole: normaliseRole(userRole) ?? snapshot.userRole,
       billingState: 'PLAN_CHANGE',
     });
 

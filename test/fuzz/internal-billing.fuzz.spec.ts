@@ -211,6 +211,97 @@ describe('internal billing routes for the SOS service', () => {
       expect(balanceOf(world)).toBe(3);
     });
 
+    it('the role on the approval event is stored and accepted', async () => {
+      await seedSubscription(world, {
+        userId: USER,
+        userRole: 'GARAGE',
+        tokensGranted: 3,
+      });
+
+      expect(billingRows(world)[0].userRole).toBe('GARAGE');
+
+      const res = await verify(app, USER, roleHeaders('garage'));
+
+      expect(res.status).toBe(200);
+      expect(res.body.data).toMatchObject({ userRole: 'GARAGE', canUse: true });
+    });
+
+    // SOS collapses GARAGE into MECHANIC and CUSTOM/CUSTOMER into USER before
+    // it calls, so these spellings must not be read as a different customer.
+    it.each([
+      ['GARAGE', 'MECHANIC'],
+      ['MECHANIC', 'GARAGE'],
+      ['CUSTOM', 'USER'],
+      ['CUSTOM', 'CUSTOMER'],
+    ])(
+      'a %s subscription accepts the %s role SOS sends',
+      async (stored, presented) => {
+        await seedSubscription(world, {
+          userId: USER,
+          userRole: stored,
+          tokensGranted: 3,
+        });
+
+        const res = await verify(app, USER, roleHeaders(presented));
+
+        expect(res.status).toBe(200);
+        expect(res.body.data).toMatchObject({
+          userRole: presented.toUpperCase(),
+          canUse: true,
+        });
+      },
+    );
+
+    it.each([
+      ['GARAGE', 'USER'],
+      ['CUSTOM', 'MECHANIC'],
+    ])(
+      'a %s subscription refuses a %s caller with 403, cutting nothing',
+      async (stored, presented) => {
+        await seedSubscription(world, {
+          userId: USER,
+          userRole: stored,
+          tokensGranted: 3,
+        });
+
+        const res = await verify(app, USER, roleHeaders(presented));
+
+        expect(res.status).toBe(403);
+        expect(res.body.message).toBe(
+          "User role does not match this customer's billing",
+        );
+        expect(balanceOf(world)).toBe(3);
+      },
+    );
+
+    it('a role billing does not know must match literally', async () => {
+      await seedSubscription(world, {
+        userId: USER,
+        userRole: 'AUDITOR',
+        tokensGranted: 3,
+      });
+
+      const same = await verify(app, USER, roleHeaders('auditor'));
+      const other = await verify(app, USER, roleHeaders('MECHANIC'));
+
+      expect(same.status).toBe(200);
+      expect(other.status).toBe(403);
+    });
+
+    it('a billing row with no stored role is let through: legacy rows still work', async () => {
+      await seedSubscription(world, { userId: USER, tokensGranted: 3 });
+
+      expect(billingRows(world)[0].userRole).toBeUndefined();
+
+      const res = await verify(app, USER, roleHeaders('ANYTHING'));
+
+      expect(res.status).toBe(200);
+      expect(res.body.data).toMatchObject({
+        userRole: 'ANYTHING',
+        canUse: true,
+      });
+    });
+
     it('another user has a plan: this user still has none', async () => {
       await seedSubscription(world, { userId: OTHER, tokensGranted: 5 });
 
