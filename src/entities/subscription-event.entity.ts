@@ -14,9 +14,10 @@ export interface SubscriptionApprovedEvent {
   subscriptionId: string;
   userId: string;
   /**
-   * The customer's role on the subscription (GARAGE | MECHANIC | CUSTOM).
-   * Optional: events published before the subscription service started
-   * sending it have none, and billing must still accept those.
+   * The subscriber's role exactly as SSO sent it (e.g. "user", "mechanic",
+   * "garage"); older subscriptions may still say GARAGE / MECHANIC / CUSTOM.
+   * Stored as-is. Optional: events published before the subscription service
+   * started sending it have none, and billing must still accept those.
    */
   userRole?: string;
   planId: string;

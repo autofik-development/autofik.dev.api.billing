@@ -44,7 +44,21 @@ function planViolations(plan: any): string[] {
   return out;
 }
 
+/**
+ * The plan catalogue is cached in Redis (billing-plans:*). These properties
+ * check how ONE upstream answer is mapped, so each lookup starts from an
+ * empty cache and really asks the stubbed super admin.
+ */
+function dropPlanCache(world: World): void {
+  for (const key of [...world.redis.store.keys()]) {
+    if (key.startsWith('billing-plans:')) {
+      world.redis.store.delete(key);
+    }
+  }
+}
+
 async function lookup(world: World, planId: string, role?: string) {
+  dropPlanCache(world);
   try {
     return {
       plan: await world.planService.getPlan(planId, role),
@@ -371,6 +385,108 @@ describe('fuzz: billing requests when the plan lookup misbehaves', () => {
         },
       ),
       'service',
+    );
+  });
+});
+
+describe('plan catalogue cache', () => {
+  let world: World;
+  beforeEach(() => {
+    world = createWorld();
+    world.planApi.respondWithPlans([
+      { id: 'p1', price: 10, role: 'CUSTOMER', billing_cycle: 'monthly' },
+      { id: 'p-mech', price: 20, role: 'MECHANIC', billing_cycle: 'monthly' },
+      { id: 'p-garage', price: 30, role: 'GARAGE', billing_cycle: 'monthly' },
+    ]);
+  });
+  afterEach(() => world.dispose());
+
+  const calls = () => world.planApi.requests.length;
+
+  it('one super admin read serves every lookup, also lookups arriving together', async () => {
+    await Promise.all(
+      Array.from({ length: 10 }, () => world.planService.getPlan('p1')),
+    );
+    await world.planService.getPlan('p-mech');
+
+    expect(calls()).toBe(1);
+    expect(world.redis.store.has('billing-plans:catalog')).toBe(true);
+    expect(world.redis.store.has('billing-plans:last-good')).toBe(true);
+  });
+
+  it('super admin down after the cache expired: the last good catalogue is served, and cached briefly', async () => {
+    await world.planService.getPlan('p1');
+    world.redis.store.delete('billing-plans:catalog'); // the 5 minutes ran out
+    world.planApi.next = 'network-error';
+
+    await expect(world.planService.getPlan('p1')).resolves.toMatchObject({
+      id: 'p1',
+    });
+    await world.planService.getPlan('p1');
+
+    expect(calls()).toBe(2); // the first good read + one failed try
+  });
+
+  it('an empty catalogue never replaces the last good copy', async () => {
+    await world.planService.getPlan('p1');
+    const lastGood = world.redis.store.get('billing-plans:last-good');
+    world.redis.store.delete('billing-plans:catalog');
+    world.planApi.next = { status: 200, body: { plans: [] } };
+
+    await world.planService.getPlan('p1').catch(() => undefined);
+
+    expect(world.redis.store.get('billing-plans:last-good')).toBe(lastGood);
+  });
+
+  it('the background refresh re-reads the catalogue, one instance per round (Redis lock)', async () => {
+    await world.planService.getPlan('p1');
+    world.planApi.respondWithPlans([
+      { id: 'p1', price: 99, role: 'CUSTOMER', billing_cycle: 'monthly' },
+    ]);
+
+    await Promise.all([
+      world.planService.refreshInBackground(),
+      world.planService.refreshInBackground(),
+    ]);
+
+    expect(calls()).toBe(2);
+    await expect(world.planService.getPlan('p1')).resolves.toMatchObject({
+      price: 99,
+    });
+  });
+
+  it('a failed background refresh keeps serving the current cache', async () => {
+    await world.planService.getPlan('p1');
+    world.planApi.next = 'network-error';
+
+    await world.planService.refreshInBackground();
+
+    await expect(world.planService.getPlan('p1')).resolves.toMatchObject({
+      id: 'p1',
+    });
+  });
+
+  it.each([
+    ['user', 'p1'],
+    ['CUSTOM', 'p1'],
+    ['MECHANIC', 'p-mech'],
+    ['single-garage', 'p-garage'],
+  ])('role %j may take plan %s', async (role, planId) => {
+    await expect(
+      world.planService.getPlan(planId, role),
+    ).resolves.toMatchObject({
+      id: planId,
+    });
+  });
+
+  it.each([
+    ['user', 'p-mech'],
+    ['MECHANIC', 'p-garage'],
+    ['GARAGE', 'p-mech'],
+    ['MECHANIC', 'p1'],
+  ])('role %j may NOT take plan %s (403)', async (role, planId) => {
+    await expect(world.planService.getPlan(planId, role)).rejects.toThrow(
+      'Plan is not available for this user role',
     );
   });
 });

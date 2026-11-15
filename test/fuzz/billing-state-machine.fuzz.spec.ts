@@ -476,6 +476,23 @@ async function applyOperation(
       for (const row of billingRows(world)) {
         const was = beforeStatuses.get(row.id.toHexString());
         if (was !== row.status) {
+          // An unpaid renewal / plan-change request older than 5 hours is
+          // cancelled by the same job (it then no longer blocks a new one).
+          if (was === 'PENDING' && row.status === 'CANCELLED') {
+            const unpaid = !paymentRows(world).some(
+              (p) => String(p.billingId) === row.id.toHexString(),
+            );
+            const old =
+              row.createdAt instanceof Date &&
+              row.createdAt.getTime() < now - 5 * 60 * 60 * 1000;
+            if (
+              !['RENEWAL', 'PLAN_CHANGE'].includes(row.billingState) ||
+              !unpaid ||
+              !old
+            )
+              fail('expiry job cancelled a request that was paid, recent, or not a request');
+            continue;
+          }
           newlyExpired += 1;
           if (was !== 'PAID' || row.status !== 'EXPIRED')
             fail(`expiry job changed ${was} -> ${row.status}`);

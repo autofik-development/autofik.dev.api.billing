@@ -5,7 +5,7 @@ import {
 } from '@nestjs/common';
 import type { Request } from 'express';
 import type { UserRole } from '../../enum';
-import { buildAppHeaderContext } from './appHeaderContext';
+import { buildAppHeaderContext } from './app-header-context';
 
 const INVALID_TOKEN_STATUSES = ['unauth', 'expired', 'failed'];
 const EXPECTED_SERVICE_CODE = process.env.SERVICE_CODE;
@@ -63,9 +63,8 @@ export class MicroserviceTokenSdk {
     };
   }
 
+  /** The role exactly as SSO sent it in user-context (only trimmed): "user" stays "user". */
   private toUserRole(role?: unknown): UserRole | undefined {
-    return typeof role === 'string'
-      ? role.trim().toUpperCase() || undefined
-      : undefined;
+    return typeof role === 'string' ? role.trim() || undefined : undefined;
   }
 }

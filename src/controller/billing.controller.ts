@@ -9,6 +9,7 @@ import {
   Post,
   Query,
 } from '@nestjs/common';
+import { assertPlanId } from '../utils/input-validation.util';
 import {
   ApiBody,
   ApiCreatedResponse,
@@ -20,11 +21,11 @@ import {
   ApiTags,
 } from '@nestjs/swagger';
 import type { BillingStatus } from '../enum';
-import { BillingService } from '../service/billing';
-import { AuthUser } from '../graphql/context/authUserContext';
-import type { CurrentUser } from '../graphql/context/microserviceTokenSdk';
-import { errorMessage, errorStack } from '../utils/errorUtils';
-import { successResponse } from '../utils/responseUtils';
+import { BillingService } from '../service/billing.service';
+import { AuthUser } from '../graphql/context/auth-user-context';
+import type { CurrentUser } from '../graphql/context/microservice-token-sdk';
+import { errorMessage, errorStack } from '../utils/error.util';
+import { successResponse } from '../utils/response.util';
 
 const AUTHORIZATION_HEADER = {
   name: 'authorization',
@@ -108,6 +109,12 @@ const BILLING_REQUEST_RESULT_SCHEMA = envelope({
       properties: {
         qrImage: { type: 'string', format: 'uri' },
         deepLink: { type: 'string', format: 'uri' },
+        paymentDeadline: {
+          type: 'string',
+          format: 'date-time',
+          description:
+            'Upload the receipt before this, or the request is cancelled (BILLING_REQUEST_PAYMENT_TIMEOUT_HOURS, default 5)',
+        },
       },
     },
   },
@@ -373,8 +380,11 @@ export class BillingController {
   async changePlan(
     @AuthUser() user: CurrentUser,
     @Param('subscriptionId') subscriptionId: string,
-    @Body('planId') planId: string,
+    @Body('planId') planId: unknown,
   ) {
+    // Checked before anything else touches it: a number / object here used to
+    // reach `planId.trim()` and answer 500.
+    assertPlanId(planId);
     this.logger.log(
       `changePlan start subscriptionId=${subscriptionId} planId=${planId} userId=${user.id}`,
     );

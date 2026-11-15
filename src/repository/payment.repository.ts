@@ -5,7 +5,7 @@ import { MongoRepository } from 'typeorm';
 import {
   PaymentTransaction,
   PaymentTransactionEntity,
-} from '../entities/payment';
+} from '../entities/payment.entity';
 import { PaymentStatus } from '../enum';
 
 export interface CreatePaymentRecordInput {

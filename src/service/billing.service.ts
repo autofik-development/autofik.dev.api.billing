@@ -13,31 +13,32 @@ import {
   BillingRequestResult,
   CreateBillingInput,
   SubscriptionSummary,
-} from '../entities/billing';
-import { Plan } from '../entities/plan';
-import { PaymentTransaction } from '../entities/payment';
+} from '../entities/billing.entity';
+import { Plan } from '../entities/plan.entity';
+import { PaymentTransaction } from '../entities/payment.entity';
 import {
   SubscriptionApprovedEvent,
   SubscriptionExpiredEvent,
   SubscriptionRequestPendingEvent,
-} from '../entities/subscriptionEvent';
+} from '../entities/subscription-event.entity';
 import { BillingStatus, UserRole } from '../enum';
-import { BillingRepository } from '../repository/billing';
+import { BillingRepository } from '../repository/billing.repository';
 import {
   assertBillingStatus,
   assertReason,
   assertValidApprovalEvent,
   assertValidCreateBillingInput,
-} from '../utils/inputValidation';
-import { KeyedMutex } from '../utils/keyedMutex';
-import { errorMessage } from '../utils/errorUtils';
-import { normaliseRole } from '../utils/userRoleUtils';
-import { assertObjectId } from '../utils/mongoUtils';
-import { RabbitMQService } from '../utils/rabbitmqUtils';
-import { RedisService } from '../utils/redisUtils';
-import { OneSignalService } from '../utils/oneSignalUtils';
-import { PlanService } from './plan';
-import { PaymentService } from './payment';
+  assertPlanId,
+} from '../utils/input-validation.util';
+import { KeyedMutex } from '../utils/keyed-mutex.util';
+import { errorMessage } from '../utils/error.util';
+import { normaliseRole } from '../utils/user-role.util';
+import { assertObjectId } from '../utils/mongo.util';
+import { RabbitMQService } from '../utils/rabbitmq.service';
+import { RedisService } from '../utils/redis.service';
+import { OneSignalService } from '../utils/one-signal.service';
+import { PlanService } from './plan.service';
+import { PaymentService } from './payment.service';
 
 const CACHE_TTL_SECONDS = 60;
 
@@ -52,6 +53,18 @@ export const billingCacheKey = (id: string): string =>
 const EXPIRY_CHECK_INTERVAL_MS = Number(
   process.env.BILLING_EXPIRY_CHECK_INTERVAL_MS ?? 60 * 1000,
 );
+
+/**
+ * How long a renewal / plan-change request waits for the user to upload a
+ * receipt before it is cancelled (it then no longer blocks a new request).
+ * Default 5 hours. A request with a receipt waits for the admin, however long.
+ */
+const REQUEST_PAYMENT_TIMEOUT_HOURS = (() => {
+  const hours = Number(process.env.BILLING_REQUEST_PAYMENT_TIMEOUT_HOURS);
+  return Number.isFinite(hours) && hours > 0 ? hours : 5;
+})();
+const REQUEST_PAYMENT_TIMEOUT_MS =
+  REQUEST_PAYMENT_TIMEOUT_HOURS * 60 * 60 * 1000;
 
 @Injectable()
 export class BillingService implements OnModuleInit, OnModuleDestroy {
@@ -163,6 +176,8 @@ export class BillingService implements OnModuleInit, OnModuleDestroy {
           );
         }
       }
+
+      await this.cancelUnpaidRequests(now);
     } finally {
       this.expiryCheckRunning = false;
     }
@@ -204,6 +219,65 @@ export class BillingService implements OnModuleInit, OnModuleDestroy {
 
     await this.evictCache(expired.id);
     this.publishExpired(expired, now);
+  }
+
+  /**
+   * Cancels renewal / plan-change requests whose receipt was not uploaded
+   * within REQUEST_PAYMENT_TIMEOUT_HOURS. Nothing else changes: the user's
+   * current plan, tokens and expiry live on the PAID billing, which a request
+   * never touches until the admin approves it. A request with a receipt is
+   * left for the admin.
+   */
+  private async cancelUnpaidRequests(now: Date): Promise<void> {
+    const cutoff = new Date(now.getTime() - REQUEST_PAYMENT_TIMEOUT_MS);
+    const stale =
+      await this.billingRepository.findPendingRequestsCreatedBefore(cutoff);
+
+    for (const request of stale) {
+      try {
+        await this.locks.run(this.billingLockKey(request.id), () =>
+          this.cancelIfUnpaid(request, now),
+        );
+      } catch (error) {
+        this.logger.error(
+          `Failed to cancel unpaid request ${request.id}: ${errorMessage(error)}`,
+        );
+      }
+    }
+  }
+
+  private async cancelIfUnpaid(request: Billing, now: Date): Promise<void> {
+    const payment = await this.paymentService.findLatestForBilling(request.id);
+    if (payment) {
+      return;
+    }
+
+    const cancelled = await this.billingRepository.cancelPendingRequest(
+      request.id,
+      `Payment not submitted within ${REQUEST_PAYMENT_TIMEOUT_HOURS} hours`,
+      now,
+    );
+    if (!cancelled) {
+      return;
+    }
+
+    await this.evictCache(cancelled.id);
+    this.logger.log(
+      `Unpaid ${cancelled.billingState ?? 'request'} cancelled billingId=${cancelled.id} subscriptionId=${cancelled.subscriptionId ?? 'none'}`,
+    );
+    void this.oneSignalService.notify({
+      externalUserId: cancelled.userId,
+      heading: 'Request expired',
+      content: `Your ${cancelled.tier ?? 'plan'} ${
+        cancelled.billingState === 'RENEWAL' ? 'renewal' : 'plan change'
+      } request expired because no payment was submitted within ${REQUEST_PAYMENT_TIMEOUT_HOURS} hours. Your current plan is unchanged.`,
+      data: {
+        type: 'billing_request',
+        status: 'CANCELLED',
+        billingId: cancelled.id,
+        billingState: cancelled.billingState,
+      },
+    });
   }
 
   private publishExpired(billing: Billing, expiredAt: Date): void {
@@ -310,6 +384,7 @@ export class BillingService implements OnModuleInit, OnModuleDestroy {
     const snapshot = await this.getActiveSnapshot(userId, subscriptionId);
     await this.assertNoPendingRequest(subscriptionId);
 
+    assertPlanId(planId);
     if (planId === snapshot.planId) {
       throw new BadRequestException('Subscription is already on this plan');
     }
@@ -321,6 +396,11 @@ export class BillingService implements OnModuleInit, OnModuleDestroy {
     }
 
     const plan = await this.planService.getPlan(planId, userRole);
+    // A plan can be asked for by its id, key or slug: compare the plan it
+    // resolved to, so the current plan's key is not taken as a new plan.
+    if (plan.id === snapshot.planId) {
+      throw new BadRequestException('Subscription is already on this plan');
+    }
 
     const stillWithinCycle = new Date(snapshot.expAt).getTime() > Date.now();
     const expAt = stillWithinCycle
@@ -362,6 +442,10 @@ export class BillingService implements OnModuleInit, OnModuleDestroy {
       payment: {
         qrImage: plan.qrImage,
         deepLink: plan.deepLink,
+        // After this the unpaid request is cancelled (cancelUnpaidRequests).
+        paymentDeadline: new Date(
+          new Date(billing.createdAt).getTime() + REQUEST_PAYMENT_TIMEOUT_MS,
+        ).toISOString(),
       },
     };
   }

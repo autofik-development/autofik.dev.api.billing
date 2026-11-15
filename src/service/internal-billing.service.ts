@@ -8,33 +8,33 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { randomUUID } from 'crypto';
-import { Billing } from '../entities/billing';
+import { Billing } from '../entities/billing.entity';
 import {
   NewTokenAttempt,
   TokenAttemptPage,
   TokenAttemptResult,
-} from '../entities/tokenAttempt';
+} from '../entities/token-attempt.entity';
 import {
   BillingVerification,
   TokenConsumption,
   TokensConsumedEvent,
   TokenUsage,
-} from '../entities/tokenUsage';
-import { BillingRepository } from '../repository/billing';
-import { TokenAttemptRepository } from '../repository/tokenAttempt';
-import { TokenUsageRepository } from '../repository/tokenUsage';
-import { errorMessage } from '../utils/errorUtils';
+} from '../entities/token-usage.entity';
+import { BillingRepository } from '../repository/billing.repository';
+import { TokenAttemptRepository } from '../repository/token-attempt.repository';
+import { TokenUsageRepository } from '../repository/token-usage.repository';
+import { errorMessage } from '../utils/error.util';
 import {
   assertRequestId,
   assertUserUuid,
   parseTokenAttemptQuery,
   parseUserRole,
-} from '../utils/inputValidation';
-import { KeyedMutex } from '../utils/keyedMutex';
-import { RabbitMQService } from '../utils/rabbitmqUtils';
-import { RedisService } from '../utils/redisUtils';
-import { rolesMatch } from '../utils/userRoleUtils';
-import { ACTIVE_SNAPSHOT_STATUSES, billingCacheKey } from './billing';
+} from '../utils/input-validation.util';
+import { KeyedMutex } from '../utils/keyed-mutex.util';
+import { RabbitMQService } from '../utils/rabbitmq.service';
+import { RedisService } from '../utils/redis.service';
+import { rolesMatch } from '../utils/user-role.util';
+import { ACTIVE_SNAPSHOT_STATUSES, billingCacheKey } from './billing.service';
 
 /**
  * What the SOS service calls, server to server (see ServiceKeyMiddleware):

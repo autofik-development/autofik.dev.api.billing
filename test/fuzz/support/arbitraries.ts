@@ -1,6 +1,6 @@
 import fc from 'fast-check';
 import { ObjectId } from 'mongodb';
-import type { SubscriptionApprovedEvent } from '../../../src/entities/subscriptionEvent';
+import type { SubscriptionApprovedEvent } from '../../../src/entities/subscription-event.entity';
 import { BILLING_STATES, BILLING_STATUSES } from './harness';
 
 /**

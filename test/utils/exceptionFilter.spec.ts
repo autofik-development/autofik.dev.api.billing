@@ -5,7 +5,7 @@ import {
   Logger,
   NotFoundException,
 } from '@nestjs/common';
-import { GlobalExceptionFilter } from '../../src/utils/exceptionFilter';
+import { GlobalExceptionFilter } from '../../src/utils/global-exception.filter';
 
 describe('GlobalExceptionFilter', () => {
   let filter: GlobalExceptionFilter;

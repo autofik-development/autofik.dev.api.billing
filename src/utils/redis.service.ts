@@ -5,8 +5,8 @@ import {
   OnModuleInit,
 } from '@nestjs/common';
 import Redis from 'ioredis';
-import { redisConfig } from '../config/redisConfig';
-import { errorMessage, errorStack } from './errorUtils';
+import { redisConfig } from '../config/redis.config';
+import { errorMessage, errorStack } from './error.util';
 
 @Injectable()
 export class RedisService implements OnModuleInit, OnModuleDestroy {
@@ -66,6 +66,34 @@ export class RedisService implements OnModuleInit, OnModuleDestroy {
     } catch (error) {
       this.logger.error(
         `Redis set failed key=${key}: ${errorMessage(error)}`,
+        errorStack(error),
+      );
+
+      throw error;
+    }
+  }
+
+  /**
+   * SET key value EX ttl NX: true only for the caller that created the key.
+   * Used as a short lock shared by every instance of this service.
+   */
+  async setIfAbsent(
+    key: string,
+    value: unknown,
+    ttlSeconds: number,
+  ): Promise<boolean> {
+    try {
+      const result = await this.client.set(
+        key,
+        JSON.stringify(value),
+        'EX',
+        ttlSeconds,
+        'NX',
+      );
+      return result === 'OK';
+    } catch (error) {
+      this.logger.error(
+        `Redis setIfAbsent failed key=${key}: ${errorMessage(error)}`,
         errorStack(error),
       );
 

@@ -5,7 +5,7 @@ import {
   RequestMethod,
 } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
-import { databaseConfig } from './config/databaseConfig';
+import { databaseConfig } from './config/database.config';
 import {
   AdminBillingController,
   AdminTokenAttemptController,
@@ -21,9 +21,9 @@ import {
   TokenAttemptEntity,
   TokenUsageEntity,
 } from './entities';
-import { MicroserviceTokenSdk } from './graphql/context/microserviceTokenSdk';
-import { AuthMiddleware } from './middleware/authMiddleware';
-import { ServiceKeyMiddleware } from './middleware/serviceKeyMiddleware';
+import { MicroserviceTokenSdk } from './graphql/context/microservice-token-sdk';
+import { AuthMiddleware } from './middleware/auth.middleware';
+import { ServiceKeyMiddleware } from './middleware/service-key.middleware';
 import {
   BillingRepository,
   PaymentRepository,
@@ -39,7 +39,7 @@ import {
 import { RabbitMQModule } from './utils/rabbitmq.module';
 import { RedisModule } from './utils/redis.module';
 import { NotificationModule } from './utils/notification.module';
-import { S3Service } from './utils/s3Utils';
+import { S3Service } from './utils/s3.service';
 
 @Module({
   imports: [

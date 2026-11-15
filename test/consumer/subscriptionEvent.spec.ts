@@ -1,7 +1,8 @@
-import { SubscriptionApprovedEvent } from '../../src/entities/subscriptionEvent';
-import { BillingService } from '../../src/service/billing';
-import { RabbitMQService } from '../../src/utils/rabbitmqUtils';
-import { SubscriptionEventConsumer } from '../../src/consumer/subscriptionEvent';
+import { BadRequestException, ServiceUnavailableException } from '@nestjs/common';
+import { SubscriptionApprovedEvent } from '../../src/entities/subscription-event.entity';
+import { BillingService } from '../../src/service/billing.service';
+import { RabbitMQService } from '../../src/utils/rabbitmq.service';
+import { SubscriptionEventConsumer } from '../../src/consumer/subscription-event.consumer';
 
 describe('SubscriptionEventConsumer', () => {
   let consumer: SubscriptionEventConsumer;
@@ -52,7 +53,18 @@ describe('SubscriptionEventConsumer', () => {
       'billing.subscription-events',
       'subscription.*',
       expect.any(Function),
+      { isPermanentError: expect.any(Function) },
     );
+  });
+
+  it('treats a rejected (4xx) event as permanent - dead queue, no retry - and anything else as retryable', () => {
+    const [, , , { isPermanentError }] = (
+      rabbitMQService.subscribe as jest.Mock
+    ).mock.calls[0] as [unknown, unknown, unknown, { isPermanentError: (e: unknown) => boolean }];
+
+    expect(isPermanentError(new BadRequestException('bad event'))).toBe(true);
+    expect(isPermanentError(new ServiceUnavailableException())).toBe(false);
+    expect(isPermanentError(new Error('mongo down'))).toBe(false);
   });
 
   it('dispatches subscription.approved to recordFromApproval', async () => {

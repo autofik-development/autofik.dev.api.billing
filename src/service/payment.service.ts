@@ -4,13 +4,16 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import { Billing } from '../entities/billing';
-import { CreatePaymentInput, PaymentTransaction } from '../entities/payment';
-import { BillingRepository } from '../repository/billing';
-import { PaymentRepository } from '../repository/payment';
-import { assertObjectId } from '../utils/mongoUtils';
-import { validateReceipt } from '../utils/receiptValidation';
-import { S3Service, UploadableFile } from '../utils/s3Utils';
+import { Billing } from '../entities/billing.entity';
+import { CreatePaymentInput, PaymentTransaction } from '../entities/payment.entity';
+import { BillingRepository } from '../repository/billing.repository';
+import { PaymentRepository } from '../repository/payment.repository';
+import { assertObjectId } from '../utils/mongo.util';
+import {
+  assertTrustedReceiptReference,
+  validateReceipt,
+} from '../utils/receipt-validation.util';
+import { S3Service, UploadableFile } from '../utils/s3.service';
 
 export interface PaymentSubmission {
   billing: Billing;
@@ -47,6 +50,12 @@ export class PaymentService {
       );
     }
 
+    // Without a file, a receiptUrl / receiptKey sent as text must point at our
+    // storage.
+    if (!receipt) {
+      assertTrustedReceiptReference(input);
+    }
+
     // Content is checked before anything is uploaded; the file is then stored
     // under the type and extension detected from its bytes, not the client's claim.
     const uploadedReceipt = receipt
@@ -73,7 +82,9 @@ export class PaymentService {
       transactionHash,
       receiptUrl,
       receiptKey,
-      status: 'SUCCESS',
+      // Submitted, not yet checked: the admin's approve sets SUCCESS (and
+      // paidAt), a rejection FAILED.
+      status: 'PENDING',
     });
 
     return { billing, payment };

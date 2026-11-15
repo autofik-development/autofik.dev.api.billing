@@ -1,5 +1,5 @@
 import { ObjectId } from 'mongodb';
-import type { UploadableFile } from '../../../src/utils/s3Utils';
+import type { UploadableFile } from '../../../src/utils/s3.service';
 
 /**
  * In-memory stand-ins for every external dependency. Nothing here opens a
@@ -52,16 +52,22 @@ const comparable = (value: unknown): number | undefined =>
       ? value
       : undefined;
 
-type RangeQuery = { $gt?: unknown; $gte?: unknown; $lte?: unknown };
+type RangeQuery = {
+  $gt?: unknown;
+  $gte?: unknown;
+  $lt?: unknown;
+  $lte?: unknown;
+};
 
-/** The comparison operators the repositories use ($gt, $gte, $lte). */
+/** The comparison operators the repositories use ($gt, $gte, $lt, $lte). */
 const isOperatorQuery = (wanted: unknown): wanted is RangeQuery =>
   wanted !== null &&
   typeof wanted === 'object' &&
   !(wanted instanceof ObjectId) &&
   !(wanted instanceof Date) &&
   Object.keys(wanted).every(
-    (key) => key === '$gt' || key === '$gte' || key === '$lte',
+    (key) =>
+      key === '$gt' || key === '$gte' || key === '$lt' || key === '$lte',
   );
 
 const sameValue = (stored: unknown, wanted: unknown): boolean => {
@@ -83,6 +89,7 @@ const sameValue = (stored: unknown, wanted: unknown): boolean => {
     return (
       bound('$gt', (limit) => value > limit) &&
       bound('$gte', (limit) => value >= limit) &&
+      bound('$lt', (limit) => value < limit) &&
       bound('$lte', (limit) => value <= limit)
     );
   }
@@ -289,6 +296,20 @@ export class FakeRedis {
   async set(key: string, value: unknown): Promise<void> {
     await this.guard('set');
     this.store.set(key, JSON.stringify(value));
+  }
+
+  /** SET NX: the check and the write happen in one step, like Redis. TTL is not modelled. */
+  async setIfAbsent(
+    key: string,
+    value: unknown,
+    _ttlSeconds: number,
+  ): Promise<boolean> {
+    await this.guard('set');
+    if (this.store.has(key)) {
+      return false;
+    }
+    this.store.set(key, JSON.stringify(value));
+    return true;
   }
 
   async del(key: string): Promise<void> {

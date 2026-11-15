@@ -1,7 +1,7 @@
 import { Controller, Get, Logger } from '@nestjs/common';
 import { ApiOperation, ApiTags } from '@nestjs/swagger';
-import { errorMessage, errorStack } from '../utils/errorUtils';
-import { successResponse } from '../utils/responseUtils';
+import { errorMessage, errorStack } from '../utils/error.util';
+import { successResponse } from '../utils/response.util';
 
 @ApiTags('health')
 @Controller('health')

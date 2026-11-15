@@ -1,5 +1,5 @@
 import { Global, Module } from '@nestjs/common';
-import { RedisService } from './redisUtils';
+import { RedisService } from './redis.service';
 
 @Global()
 @Module({

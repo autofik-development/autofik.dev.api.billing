@@ -1,1 +1,1 @@
-export * from './billingEnum';
+export * from './billing.enum';

@@ -2,8 +2,8 @@ import { PutObjectCommand, S3Client } from '@aws-sdk/client-s3';
 import { BadRequestException, Injectable, Logger } from '@nestjs/common';
 import { randomUUID } from 'crypto';
 import { extname } from 'path';
-import { s3Config } from '../config/s3Config';
-import { errorMessage, errorStack } from './errorUtils';
+import { s3Config } from '../config/s3.config';
+import { errorMessage, errorStack } from './error.util';
 
 export interface UploadedReceipt {
   receiptKey: string;

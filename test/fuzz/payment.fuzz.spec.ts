@@ -24,7 +24,8 @@ import {
   World,
 } from './support/harness';
 import { receiptBytes } from './support/receipts';
-import { S3Service } from '../../src/utils/s3Utils';
+import { S3Service } from '../../src/utils/s3.service';
+import { assertTrustedReceiptReference } from '../../src/utils/receipt-validation.util';
 
 silenceLogs();
 
@@ -91,6 +92,22 @@ describe('fuzz: payment evidence (POST /billings/:billingId/payment)', () => {
             Boolean(transactionHash) ||
             Boolean(receiptUrl) ||
             Boolean(receiptKey);
+          // A receiptUrl / receiptKey sent as text must point at our storage
+          // (explicit cases below); anything else is refused with nothing stored.
+          let trustedReference = true;
+          try {
+            assertTrustedReceiptReference({ receiptUrl, receiptKey });
+          } catch {
+            trustedReference = false;
+          }
+          if (!trustedReference) {
+            if (res.status !== 400 || created !== 0) {
+              throw new Error(
+                `untrusted receipt reference answered ${res.status}, ${created} row(s)`,
+              );
+            }
+            return;
+          }
           if (hasEvidence && res.status !== 201) {
             throw new Error(
               `evidence supplied but answered ${res.status}: ${JSON.stringify(res.body).slice(0, 160)}`,
@@ -127,6 +144,69 @@ describe('fuzz: payment evidence (POST /billings/:billingId/payment)', () => {
       ),
       'http',
     );
+  });
+
+  it.each([
+    ['another site', { receiptUrl: 'https://evil.example/r.jpg' }],
+    ['a javascript: link', { receiptUrl: 'javascript:alert(1)' }],
+    [
+      'an internal address',
+      { receiptUrl: 'http://169.254.169.254/latest/meta-data/' },
+    ],
+    [
+      'our host over http',
+      { receiptUrl: 'http://receipts.fuzz.invalid/a.jpg' },
+    ],
+    [
+      'a path escaping the storage',
+      { receiptUrl: 'https://receipts.fuzz.invalid/%2e%2e/x.jpg' },
+    ],
+    [
+      'credentials in the URL',
+      { receiptUrl: 'https://user:pw@receipts.fuzz.invalid/a.jpg' },
+    ],
+    ['the storage root only', { receiptUrl: 'https://receipts.fuzz.invalid/' }],
+    [
+      'a key escaping the folder',
+      { receiptKey: '../../another-users-receipt.jpg' },
+    ],
+    ['an absolute key', { receiptKey: '/etc/passwd' }],
+  ])(
+    'refuses a receipt reference to %s (400, nothing stored)',
+    async (_label, fields) => {
+      const before = paymentRows(world).length;
+      const req = http(app)
+        .post(`/billings/${billingId}/payment`)
+        .set(ownerHeaders());
+      for (const [key, value] of Object.entries(fields)) req.field(key, value);
+      const res = await req;
+
+      expect(res.status).toBe(400);
+      expect(paymentRows(world)).toHaveLength(before);
+    },
+  );
+
+  it.each([
+    [
+      'our storage URL',
+      {
+        receiptUrl:
+          'https://receipts.fuzz.invalid/billing-receipts/2026-11-14/a.jpg',
+      },
+    ],
+    [
+      'a key in our folder',
+      { receiptKey: 'billing-receipts/2026-11-14/a.jpg' },
+    ],
+  ])('accepts %s and stores the payment as PENDING', async (_label, fields) => {
+    const req = http(app)
+      .post(`/billings/${billingId}/payment`)
+      .set(ownerHeaders());
+    for (const [key, value] of Object.entries(fields)) req.field(key, value);
+    const res = await req;
+
+    expect(res.status).toBe(201);
+    expect(paymentRows(world).at(-1)).toMatchObject({ status: 'PENDING' });
   });
 
   it('survives hostile multipart uploads (names, MIME types, sizes, repeated fields) without side effects on failure', async () => {

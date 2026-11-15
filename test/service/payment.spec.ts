@@ -3,12 +3,12 @@ import {
   ForbiddenException,
   NotFoundException,
 } from '@nestjs/common';
-import { Billing } from '../../src/entities/billing';
-import { PaymentTransaction } from '../../src/entities/payment';
-import { BillingRepository } from '../../src/repository/billing';
-import { PaymentRepository } from '../../src/repository/payment';
-import { S3Service, UploadableFile } from '../../src/utils/s3Utils';
-import { PaymentService } from '../../src/service/payment';
+import { Billing } from '../../src/entities/billing.entity';
+import { PaymentTransaction } from '../../src/entities/payment.entity';
+import { BillingRepository } from '../../src/repository/billing.repository';
+import { PaymentRepository } from '../../src/repository/payment.repository';
+import { S3Service, UploadableFile } from '../../src/utils/s3.service';
+import { PaymentService } from '../../src/service/payment.service';
 
 describe('PaymentService', () => {
   let service: PaymentService;
@@ -121,7 +121,7 @@ describe('PaymentService', () => {
         userId: 'user-1',
         amount: 20,
         currency: 'USD',
-        status: 'SUCCESS',
+        status: 'PENDING',
         receiptUrl:
           'https://bucket.s3.amazonaws.com/billing-receipts/2026-08-14/abc.png',
         receiptKey: 'billing-receipts/2026-08-14/abc.png',
@@ -150,7 +150,7 @@ describe('PaymentService', () => {
           receiptUrl:
             'https://bucket.s3.amazonaws.com/billing-receipts/2026-08-14/abc.png',
           receiptKey: 'billing-receipts/2026-08-14/abc.png',
-          status: 'SUCCESS',
+          status: 'PENDING',
         }),
       );
       expect(result).toEqual({
@@ -200,7 +200,7 @@ describe('PaymentService', () => {
         userId: 'user-1',
         amount: 20,
         currency: 'USD',
-        status: 'SUCCESS',
+        status: 'PENDING',
         transactionHash: '0xabc',
         createdAt: new Date().toISOString(),
       };
@@ -215,7 +215,7 @@ describe('PaymentService', () => {
       expect(paymentRepository.createPayment).toHaveBeenCalledWith(
         expect.objectContaining({
           transactionHash: '0xabc',
-          status: 'SUCCESS',
+          status: 'PENDING',
         }),
       );
       expect(result.payment).toBe(createdPayment);

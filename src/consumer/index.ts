@@ -1,1 +1,1 @@
-export * from './subscriptionEvent';
+export * from './subscription-event.consumer';

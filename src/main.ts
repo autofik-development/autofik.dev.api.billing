@@ -6,9 +6,9 @@ import { Logger } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 import { AppModule } from './app.module';
-import { AppLogger } from './utils/appLogger';
-import { errorMessage, errorStack } from './utils/errorUtils';
-import { GlobalExceptionFilter } from './utils/exceptionFilter';
+import { AppLogger } from './utils/app.logger';
+import { errorMessage, errorStack } from './utils/error.util';
+import { GlobalExceptionFilter } from './utils/global-exception.filter';
 
 async function bootstrap() {
   const app = await NestFactory.create(AppModule, {

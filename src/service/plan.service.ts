@@ -4,16 +4,54 @@ import {
   Injectable,
   Logger,
   NotFoundException,
+  OnModuleDestroy,
+  OnModuleInit,
   ServiceUnavailableException,
 } from '@nestjs/common';
 import {
   planServiceConfig,
   PLAN_SERVICE_PLANS_PATH,
-} from '../config/planServiceConfig';
-import { Plan, PlanFeature } from '../entities/plan';
+} from '../config/plan-service.config';
+import { Plan, PlanFeature } from '../entities/plan.entity';
 import { BillingCycle, PlanTier, UserRole } from '../enum';
-import { withSpan } from '../graphql/plugin/spanTracing';
-import { errorMessage } from '../utils/errorUtils';
+import { withSpan } from '../graphql/plugin/span-tracing';
+import { errorMessage } from '../utils/error.util';
+import { RedisService } from '../utils/redis.service';
+import { planRoleMatches } from '../utils/user-role.util';
+
+/** How long one catalogue read answers every request. Default 5 minutes. */
+const PLAN_CACHE_TTL_SECONDS = positiveSeconds(
+  process.env.PLAN_CACHE_TTL_SECONDS,
+  300,
+);
+/**
+ * How often the catalogue is re-read in the background, before it expires,
+ * so a request almost never finds the cache empty. Default: a minute before
+ * the TTL ends (4 minutes for the 5-minute default).
+ */
+const PLAN_CACHE_REFRESH_SECONDS = positiveSeconds(
+  process.env.PLAN_CACHE_REFRESH_SECONDS,
+  Math.max(
+    PLAN_CACHE_TTL_SECONDS - 60,
+    Math.ceil(PLAN_CACHE_TTL_SECONDS * 0.8),
+  ),
+);
+/** While the super admin is down, the last good catalogue is reused this long before asking again. */
+const PLAN_FALLBACK_TTL_SECONDS = 30;
+/** One background refresh per this window across every instance. */
+const PLAN_REFRESH_LOCK_SECONDS = 30;
+
+// Billing's own keys: subscription caches the same catalogue under
+// plans:catalog in its own Redis.
+const PLANS_CACHE_KEY = 'billing-plans:catalog';
+/** No TTL: what is served when the super admin is down and the cache expired. */
+const PLANS_LAST_GOOD_KEY = 'billing-plans:last-good';
+const PLANS_REFRESH_LOCK_KEY = 'billing-plans:refresh-lock';
+
+function positiveSeconds(value: string | undefined, fallback: number): number {
+  const seconds = Number(value);
+  return Number.isFinite(seconds) && seconds > 0 ? seconds : fallback;
+}
 
 type CatalogPlanFeature = {
   feature?: string;
@@ -45,9 +83,62 @@ type CatalogPlan = {
 };
 
 @Injectable()
-export class PlanService {
+export class PlanService implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(PlanService.name);
   private readonly config = planServiceConfig();
+  // The catalogue read in progress in this instance: requests that find the
+  // cache empty at the same moment share it instead of each calling.
+  private loading?: Promise<CatalogPlan[]>;
+  private refreshTimer?: NodeJS.Timeout;
+
+  constructor(private readonly redisService: RedisService) {}
+
+  onModuleInit(): void {
+    this.refreshTimer = setInterval(
+      () => void this.refreshInBackground(),
+      PLAN_CACHE_REFRESH_SECONDS * 1000,
+    );
+    // Never keeps the process alive on its own (shutdown, tests).
+    this.refreshTimer.unref();
+    this.logger.log(
+      `Plan cache: ttl=${PLAN_CACHE_TTL_SECONDS}s, background refresh every ${PLAN_CACHE_REFRESH_SECONDS}s`,
+    );
+  }
+
+  onModuleDestroy(): void {
+    clearInterval(this.refreshTimer);
+  }
+
+  /**
+   * Re-reads the catalogue before the cache expires. Only the instance that
+   * takes the Redis lock calls the super admin; the others skip this round.
+   * A failure is logged and the current cache keeps serving until it expires.
+   */
+  async refreshInBackground(): Promise<void> {
+    if (!this.config.baseUrl) {
+      return;
+    }
+
+    try {
+      const won = await this.redisService.setIfAbsent(
+        PLANS_REFRESH_LOCK_KEY,
+        1,
+        PLAN_REFRESH_LOCK_SECONDS,
+      );
+      if (!won) {
+        return;
+      }
+
+      const plans = await this.loadFromSuperAdmin();
+      this.logger.log(
+        `Plan cache refreshed in background: ${plans.length} plans`,
+      );
+    } catch (error) {
+      this.logger.warn(
+        `Background plan refresh failed: ${errorMessage(error)}`,
+      );
+    }
+  }
 
   async getPlan(planId: string, userRole?: UserRole): Promise<Plan> {
     const normalizedPlanId = planId?.trim();
@@ -70,7 +161,13 @@ export class PlanService {
     const plan = this.toPlan(catalogPlan);
     this.assertUsablePlan(plan);
 
-    if (userRole && plan.userRole && plan.userRole !== userRole) {
+    // Spellings differ (SSO "user" vs the catalogue's "CUSTOMER"), so the
+    // account type is compared, not the text (see planRoleMatches).
+    if (
+      userRole &&
+      plan.userRole &&
+      !planRoleMatches(plan.userRole, userRole)
+    ) {
       throw new ForbiddenException('Plan is not available for this user role');
     }
 
@@ -78,18 +175,73 @@ export class PlanService {
   }
 
   private async getCatalogPlans(): Promise<CatalogPlan[]> {
+    const cached = await this.redisService.get<unknown>(PLANS_CACHE_KEY);
+    if (cached) {
+      return this.catalogPlans(cached);
+    }
+
+    return this.loadOnce();
+  }
+
+  /** One read at a time in this instance; concurrent callers share it. */
+  private loadOnce(): Promise<CatalogPlan[]> {
+    this.loading ??= this.loadWithFallback().finally(() => {
+      this.loading = undefined;
+    });
+    return this.loading;
+  }
+
+  /**
+   * Reads the super admin. If it fails, the last good catalogue is served
+   * (and cached briefly, so an outage does not mean one call per request).
+   * With no last good catalogue the failure goes to the caller.
+   */
+  private async loadWithFallback(): Promise<CatalogPlan[]> {
+    try {
+      return await this.loadFromSuperAdmin();
+    } catch (error) {
+      const lastGood = await this.redisService
+        .get<unknown>(PLANS_LAST_GOOD_KEY)
+        .catch((): undefined => undefined);
+      if (!lastGood) {
+        throw error;
+      }
+
+      const plans = this.catalogPlans(lastGood);
+      this.logger.warn(
+        `Plan service unavailable, serving the last good catalogue (${plans.length} plans): ${errorMessage(error)}`,
+      );
+      await this.redisService
+        .set(PLANS_CACHE_KEY, plans, PLAN_FALLBACK_TTL_SECONDS)
+        .catch((): undefined => undefined);
+      return plans;
+    }
+  }
+
+  /** Calls the super admin and stores the catalogue (and the last good copy). */
+  private async loadFromSuperAdmin(): Promise<CatalogPlan[]> {
     const response = await this.fetchJson<{
       plans?: CatalogPlan[];
       data?: { plans?: CatalogPlan[] };
     }>(PLAN_SERVICE_PLANS_PATH);
 
-    const plans = response?.data?.plans ?? response?.plans;
+    const plans = this.catalogPlans(response?.data?.plans ?? response?.plans);
 
-    // Anything that is not a list of plan objects is an unusable catalog.
-    return Array.isArray(plans)
-      ? plans.filter(
-          (candidate): candidate is CatalogPlan =>
-            candidate !== null && typeof candidate === 'object',
+    await this.redisService.set(PLANS_CACHE_KEY, plans, PLAN_CACHE_TTL_SECONDS);
+    // An empty answer is cached like any other, but never replaces the last
+    // good catalogue.
+    if (plans.length > 0) {
+      await this.redisService.set(PLANS_LAST_GOOD_KEY, plans);
+    }
+    return plans;
+  }
+
+  // Anything that is not a list of plan objects is an unusable catalog.
+  private catalogPlans(candidate: unknown): CatalogPlan[] {
+    return Array.isArray(candidate)
+      ? candidate.filter(
+          (entry): entry is CatalogPlan =>
+            entry !== null && typeof entry === 'object',
         )
       : [];
   }

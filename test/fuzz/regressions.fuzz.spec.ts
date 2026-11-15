@@ -1,9 +1,9 @@
 import './support/env';
 import { HttpException } from '@nestjs/common';
 import type { Request } from 'express';
-import { MicroserviceTokenSdk } from '../../src/graphql/context/microserviceTokenSdk';
-import { RabbitMQService } from '../../src/utils/rabbitmqUtils';
-import { S3Service } from '../../src/utils/s3Utils';
+import { MicroserviceTokenSdk } from '../../src/graphql/context/microservice-token-sdk';
+import { RabbitMQService } from '../../src/utils/rabbitmq.service';
+import { S3Service } from '../../src/utils/s3.service';
 import {
   assertEnvelope,
   billingRows,
@@ -175,23 +175,27 @@ describe('regression: gateway identity header handling', () => {
 describe('regression: RabbitMQ consumer', () => {
   // Before: JSON.parse threw out of amqplib's consume callback, which tears the whole
   // connection down (and the unacked poison message came back after every restart).
-  it('nacks (no requeue) a malformed message instead of throwing', async () => {
+  it('parks a malformed message in q.dead (then acks) instead of throwing', async () => {
     const service = new RabbitMQService();
-    const nacked: unknown[][] = [];
+    const acked: unknown[] = [];
+    const sentTo: string[] = [];
     let onMessage!: (m: unknown) => void;
     (service as any).channel = {
       assertQueue: async () => undefined,
       bindQueue: async () => undefined,
       consume: async (_q: string, cb: typeof onMessage) => {
         onMessage = cb;
+        return { consumerTag: 'tag' };
       },
-      ack: () => undefined,
-      nack: (...args: unknown[]) => nacked.push(args),
+      sendToQueue: (queue: string) => sentTo.push(queue),
+      ack: (message: unknown) => acked.push(message),
+      nack: () => undefined,
     };
     await service.subscribe('q', 'subscription.*', async () => undefined);
     const message = { content: Buffer.from('{not json') };
     expect(() => onMessage(message)).not.toThrow();
-    expect(nacked).toEqual([[message, false, false]]);
+    expect(sentTo).toEqual(['q.dead']);
+    expect(acked).toEqual([message]);
   });
 
   // Before: persisted a billing row with subscriptionId: 0 / amount: "abc" / missing dates.
@@ -567,5 +571,70 @@ describe('regression: unrouted path from the brief', () => {
       await app.close();
       world.dispose();
     }
+  });
+});
+
+describe('regression: change plan input', () => {
+  let world: World;
+  let app: Awaited<ReturnType<typeof createHttpApp>>;
+  beforeEach(async () => {
+    world = createWorld({ yields: [0] });
+    // The current plan can also be found by its key or slug.
+    world.planApi.respondWithPlans([
+      { ...PLAN_A, key: 'garage-standard', slug: 'standard' },
+      PLAN_B,
+    ]);
+    await seedSubscription(world, {
+      subscriptionId: SUB,
+      userId: OWNER,
+      planId: 'plan-a',
+      tokensGranted: 50,
+      tokenBalance: 50,
+    });
+    app = await createHttpApp(world);
+  });
+  afterEach(async () => {
+    await app.close();
+    world.dispose();
+  });
+
+  const changePlan = (body: Record<string, unknown>) =>
+    http(app)
+      .post(`/billings/subscriptions/${SUB}/change-plan`)
+      .set(gatewayHeaders(validGatewayUser(OWNER)))
+      .send(body);
+  const pendingRequests = () =>
+    billingRows(world).filter((row) => row.status === 'PENDING');
+
+  // Before: 500 - planId.trim is not a function.
+  it.each([[123], [{ $ne: null }], [null], [['plan-b']], [''], ['  ']])(
+    'planId %j answers 400 and creates nothing',
+    async (planId) => {
+      const res = await changePlan({ planId });
+
+      expect(res.status).toBe(400);
+      expect(res.body.message).toBe('planId must be a non-empty string');
+      expect(pendingRequests()).toHaveLength(0);
+    },
+  );
+
+  // Before: the current plan's key / slug created a "plan change" to the same
+  // plan, which the user would pay for again.
+  it.each([['plan-a'], ['garage-standard'], ['standard']])(
+    'the current plan asked for as %j is refused',
+    async (planId) => {
+      const res = await changePlan({ planId });
+
+      expect(res.status).toBe(400);
+      expect(res.body.message).toBe('Subscription is already on this plan');
+      expect(pendingRequests()).toHaveLength(0);
+    },
+  );
+
+  it('another plan is still accepted', async () => {
+    const res = await changePlan({ planId: 'plan-b' });
+
+    expect(res.status).toBe(201);
+    expect(pendingRequests()).toHaveLength(1);
   });
 });
