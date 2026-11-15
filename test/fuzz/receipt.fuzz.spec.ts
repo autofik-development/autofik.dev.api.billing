@@ -4,7 +4,7 @@ import fc from 'fast-check';
 import {
   MAX_RECEIPT_BYTES,
   validateReceipt,
-} from '../../src/utils/receiptValidation';
+} from '../../src/utils/receipt-validation.util';
 import { hostileStringArb } from './support/arbitraries';
 import { assertProperty } from './support/fuzzConfig';
 import {

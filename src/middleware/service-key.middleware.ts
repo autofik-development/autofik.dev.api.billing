@@ -1,6 +1,6 @@
 import { HttpStatus, Injectable, Logger, NestMiddleware } from '@nestjs/common';
 import type { NextFunction, Request, Response } from 'express';
-import { sameSecret } from '../utils/secretUtils';
+import { sameSecret } from '../utils/secret.util';
 
 /**
  * Internal routes for the SOS service (verify billing, consume a token): the

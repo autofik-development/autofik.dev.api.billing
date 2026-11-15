@@ -69,7 +69,7 @@ customer's SSO **uuid**, which SOS gets from SSO verify-token.
    whose `userRole` describes a different kind of account. Services spell roles
    differently - subscription stores `GARAGE`/`MECHANIC`/`CUSTOM`, SOS collapses
    those to `MECHANIC`/`USER` - so the check compares role *families*
-   (`src/utils/userRoleUtils.ts`): `GARAGE`, `MECHANIC`, `SINGLE-GARAGE` and
+   (`src/utils/user-role.util.ts`): `GARAGE`, `MECHANIC`, `SINGLE-GARAGE` and
    `MULTIPLE-GARAGE` are one family, `USER`, `CUSTOM` and `CUSTOMER` the other.
    A spelling billing does not know must match literally. Rows that carry no
    role - every row written before this shipped, and any event sent without

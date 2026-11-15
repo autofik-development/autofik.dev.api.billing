@@ -1,15 +1,16 @@
 import { SpanKind } from '@opentelemetry/api';
 import {
   BadRequestException,
+  HttpException,
   Injectable,
   Logger,
   OnModuleInit,
 } from '@nestjs/common';
-import { SubscriptionApprovedEvent } from '../entities/subscriptionEvent';
-import { withSpan } from '../graphql/plugin/spanTracing';
-import { BillingService } from '../service/billing';
-import { errorMessage, errorStack } from '../utils/errorUtils';
-import { RabbitMQService } from '../utils/rabbitmqUtils';
+import { SubscriptionApprovedEvent } from '../entities/subscription-event.entity';
+import { withSpan } from '../graphql/plugin/span-tracing';
+import { BillingService } from '../service/billing.service';
+import { errorMessage, errorStack } from '../utils/error.util';
+import { RabbitMQService } from '../utils/rabbitmq.service';
 
 const QUEUE = 'billing.subscription-events';
 const ROUTING_PATTERN = 'subscription.*';
@@ -25,8 +26,16 @@ export class SubscriptionEventConsumer implements OnModuleInit {
 
   async onModuleInit(): Promise<void> {
     try {
-      await this.rabbitMQService.subscribe(QUEUE, ROUTING_PATTERN, (payload) =>
-        this.handle(payload as SubscriptionApprovedEvent),
+      await this.rabbitMQService.subscribe(
+        QUEUE,
+        ROUTING_PATTERN,
+        (payload) => this.handle(payload as SubscriptionApprovedEvent),
+        // A rejected (4xx) event, e.g. invalid fields, never gets better:
+        // straight to the dead queue. Anything else (Mongo down) is retried.
+        {
+          isPermanentError: (error) =>
+            error instanceof HttpException && error.getStatus() < 500,
+        },
       );
       this.logger.log(`Listening on queue "${QUEUE}" (${ROUTING_PATTERN})`);
     } catch (error) {
@@ -65,7 +74,12 @@ export class SubscriptionEventConsumer implements OnModuleInit {
               kind: SpanKind.CONSUMER,
               attributes: {
                 'subscription.event_type': event.eventType,
-                'subscription.id': String(event.subscriptionId),
+                // Not validated yet: String() of an object without a
+                // prototype throws, which used to bypass validation.
+                'subscription.id':
+                  typeof event.subscriptionId === 'string'
+                    ? event.subscriptionId
+                    : 'invalid',
               },
             },
           );

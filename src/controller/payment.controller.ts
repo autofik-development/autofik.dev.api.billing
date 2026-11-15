@@ -16,14 +16,14 @@ import {
   ApiParam,
   ApiTags,
 } from '@nestjs/swagger';
-import type { CreatePaymentInput } from '../entities/payment';
-import { PaymentService } from '../service/payment';
-import { AuthUser } from '../graphql/context/authUserContext';
-import type { CurrentUser } from '../graphql/context/microserviceTokenSdk';
-import { errorMessage, errorStack } from '../utils/errorUtils';
-import { MAX_RECEIPT_BYTES } from '../utils/receiptValidation';
-import type { UploadableFile } from '../utils/s3Utils';
-import { successResponse } from '../utils/responseUtils';
+import type { CreatePaymentInput } from '../entities/payment.entity';
+import { PaymentService } from '../service/payment.service';
+import { AuthUser } from '../graphql/context/auth-user-context';
+import type { CurrentUser } from '../graphql/context/microservice-token-sdk';
+import { errorMessage, errorStack } from '../utils/error.util';
+import { MAX_RECEIPT_BYTES } from '../utils/receipt-validation.util';
+import type { UploadableFile } from '../utils/s3.service';
+import { successResponse } from '../utils/response.util';
 
 const AUTHORIZATION_HEADER = {
   name: 'authorization',

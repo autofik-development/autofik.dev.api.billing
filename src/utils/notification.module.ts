@@ -1,5 +1,5 @@
 import { Global, Module } from '@nestjs/common';
-import { OneSignalService } from './oneSignalUtils';
+import { OneSignalService } from './one-signal.service';
 
 @Global()
 @Module({

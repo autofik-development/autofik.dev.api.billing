@@ -23,7 +23,7 @@ import {
   validGatewayUser,
   World,
 } from './support/harness';
-import { MicroserviceTokenSdk } from '../../src/graphql/context/microserviceTokenSdk';
+import { MicroserviceTokenSdk } from '../../src/graphql/context/microservice-token-sdk';
 
 silenceLogs();
 
@@ -326,8 +326,8 @@ describe('fuzz: MicroserviceTokenSdk without SERVICE_CODE configured', () => {
       let sdk!: MicroserviceTokenSdk;
       jest.isolateModules(() => {
         const loaded = jest.requireActual<
-          typeof import('../../src/graphql/context/microserviceTokenSdk')
-        >('../../src/graphql/context/microserviceTokenSdk');
+          typeof import('../../src/graphql/context/microservice-token-sdk')
+        >('../../src/graphql/context/microservice-token-sdk');
         sdk = new loaded.MicroserviceTokenSdk();
       });
       await assertProperty(

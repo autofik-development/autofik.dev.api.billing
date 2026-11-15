@@ -7,7 +7,7 @@ import {
   TokenAttemptEntity,
   TokenAttemptPage,
   TokenAttemptQuery,
-} from '../entities/tokenAttempt';
+} from '../entities/token-attempt.entity';
 
 @Injectable()
 export class TokenAttemptRepository {

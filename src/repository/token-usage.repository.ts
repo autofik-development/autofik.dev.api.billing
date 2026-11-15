@@ -2,7 +2,7 @@ import { Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { ObjectId } from 'mongodb';
 import { MongoRepository } from 'typeorm';
-import { TokenUsage, TokenUsageEntity } from '../entities/tokenUsage';
+import { TokenUsage, TokenUsageEntity } from '../entities/token-usage.entity';
 
 @Injectable()
 export class TokenUsageRepository {

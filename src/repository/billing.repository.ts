@@ -7,7 +7,7 @@ import {
   BillingEntity,
   CreateBillingInput,
   CreateBillingRequestInput,
-} from '../entities/billing';
+} from '../entities/billing.entity';
 import { BillingStatus } from '../enum';
 
 @Injectable()
@@ -171,6 +171,57 @@ export class BillingRepository {
 
     const pendingRequest = billings.find((billing) => !!billing.billingState);
     return pendingRequest ? this.toBilling(pendingRequest) : undefined;
+  }
+
+  /**
+   * Renewal / plan-change requests still PENDING that were created before
+   * `createdBefore`: candidates for the unpaid-request timeout. (The caller
+   * still checks that no payment was submitted.)
+   */
+  async findPendingRequestsCreatedBefore(
+    createdBefore: Date,
+  ): Promise<Billing[]> {
+    const billings = await this.billingRepository.find({
+      where: {
+        status: 'PENDING',
+        createdAt: { $lt: createdBefore },
+      } as unknown as Partial<BillingEntity>,
+    });
+
+    return billings
+      .filter(
+        (billing) =>
+          billing.billingState === 'RENEWAL' ||
+          billing.billingState === 'PLAN_CHANGE',
+      )
+      .map((billing) => this.toBilling(billing));
+  }
+
+  /**
+   * Cancels a request that is STILL pending, in one atomic step, so a request
+   * that was approved, rejected or paid meanwhile is never cancelled.
+   * Undefined when it was no longer pending.
+   */
+  async cancelPendingRequest(
+    id: string,
+    reason: string,
+    now: Date,
+  ): Promise<Billing | undefined> {
+    const updated = await this.billingRepository.findOneAndUpdate(
+      { _id: new ObjectId(id), status: 'PENDING' },
+      {
+        // No cancelledAt: on a billing row that marks a cancelled
+        // SUBSCRIPTION (status EXPIRED). updatedAt records when this happened.
+        $set: {
+          status: 'CANCELLED',
+          cancellationReason: reason,
+          updatedAt: now,
+        },
+      },
+      { returnDocument: 'after' },
+    );
+
+    return updated ? this.findById(id) : undefined;
   }
 
   async reject(id: string, reason: string): Promise<Billing | undefined> {

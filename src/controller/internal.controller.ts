@@ -15,10 +15,10 @@ import {
   ApiQuery,
   ApiTags,
 } from '@nestjs/swagger';
-import { TOKEN_ATTEMPT_RESULTS } from '../entities/tokenAttempt';
-import { InternalBillingService } from '../service/internalBilling';
-import { errorMessage, errorStack } from '../utils/errorUtils';
-import { successResponse } from '../utils/responseUtils';
+import { TOKEN_ATTEMPT_RESULTS } from '../entities/token-attempt.entity';
+import { InternalBillingService } from '../service/internal-billing.service';
+import { errorMessage, errorStack } from '../utils/error.util';
+import { successResponse } from '../utils/response.util';
 
 // Query and body values are untrusted (any JSON shape); logs show them as-is.
 const logValue = (value: unknown): string =>

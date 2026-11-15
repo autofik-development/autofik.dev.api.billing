@@ -1,4 +1,4 @@
-import type { UploadableFile } from '../../../src/utils/s3Utils';
+import type { UploadableFile } from '../../../src/utils/s3.service';
 
 /**
  * Byte-accurate receipt fixtures: the headers real phones and apps produce,

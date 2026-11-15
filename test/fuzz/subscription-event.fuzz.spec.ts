@@ -1,5 +1,5 @@
 import './support/env';
-import { HttpException } from '@nestjs/common';
+import { BadRequestException, HttpException } from '@nestjs/common';
 import fc from 'fast-check';
 import {
   malformedSubscriptionEventArb,
@@ -14,7 +14,7 @@ import {
   silenceLogs,
   World,
 } from './support/harness';
-import { RabbitMQService } from '../../src/utils/rabbitmqUtils';
+import { RabbitMQService } from '../../src/utils/rabbitmq.service';
 
 silenceLogs();
 
@@ -27,7 +27,7 @@ const isParseableDate = (v: unknown): boolean =>
 
 /**
  * Contract for a processable subscription.approved event (SubscriptionApprovedEvent
- * in entities/subscriptionEvent.ts): identifiers are non-empty strings, amount is a
+ * in entities/subscription-event.entity.ts): identifiers are non-empty strings, amount is a
  * finite non-negative number, startAt/expAt are parseable dates, tokensGranted is
  * optional but numeric when present.
  */
@@ -230,13 +230,22 @@ describe('fuzz: RabbitMQService.subscribe (raw message handling)', () => {
       allUpTo: boolean;
       requeue: boolean;
     }> = [];
+    // Failed messages are re-routed to <queue>.retry / <queue>.dead.
+    const sent: Array<{ queue: string; headers: Record<string, unknown> }> =
+      [];
     let onMessage!: (message: FakeMessage | null) => void;
     (service as any).channel = {
       assertQueue: async () => undefined,
       bindQueue: async () => undefined,
       consume: async (_queue: string, cb: typeof onMessage) => {
         onMessage = cb;
+        return { consumerTag: 'tag' };
       },
+      sendToQueue: (
+        queue: string,
+        _content: Buffer,
+        options: { headers: Record<string, unknown> },
+      ) => sent.push({ queue, headers: options.headers }),
       ack: (message: FakeMessage) => acked.push(message),
       nack: (message: FakeMessage, allUpTo: boolean, requeue: boolean) =>
         nacked.push({ message, allUpTo, requeue }),
@@ -245,6 +254,7 @@ describe('fuzz: RabbitMQService.subscribe (raw message handling)', () => {
       service,
       acked,
       nacked,
+      sent,
       deliver: (m: FakeMessage | null) => onMessage(m),
     };
   }
@@ -285,7 +295,7 @@ describe('fuzz: RabbitMQService.subscribe (raw message handling)', () => {
         rawContentArb,
         fc.boolean(),
         async (content, handlerFails) => {
-          const { service, acked, nacked, deliver } = build();
+          const { service, acked, nacked, sent, deliver } = build();
           await service.subscribe('q', 'subscription.*', async () => {
             if (handlerFails) throw new Error('boom');
           });
@@ -313,10 +323,125 @@ describe('fuzz: RabbitMQService.subscribe (raw message handling)', () => {
               'failed message was requeued - a poison message would loop forever',
             );
           }
+          // A message that could not be handled is never just dropped: it is
+          // moved to q.retry or q.dead (exactly once) before the ack.
+          let parsed = true;
+          try {
+            JSON.parse(content.toString());
+          } catch {
+            parsed = false;
+          }
+          const failed = !parsed || handlerFails;
+          if (sent.length !== (failed ? 1 : 0))
+            throw new Error(
+              `${failed ? 'failed' : 'handled'} message re-routed ${sent.length} times`,
+            );
+          if (!parsed && sent[0].queue !== 'q.dead')
+            throw new Error('a non-JSON message must go straight to q.dead');
         },
       ),
       'cheap',
     );
+  });
+
+  describe('retry and dead-letter routing', () => {
+    const fail = new Error('mongo down');
+    const message = (retryCount?: number) => ({
+      content: Buffer.from('{"eventType":"subscription.approved"}'),
+      fields: { routingKey: 'subscription.approved' },
+      properties: {
+        headers: retryCount === undefined ? {} : { 'x-retry-count': retryCount },
+      },
+    });
+    const settle = () => new Promise((resolve) => setImmediate(resolve));
+
+    it('declares q.retry (delay, then back to q) and q.dead', async () => {
+      const service = new RabbitMQService();
+      const asserted: Array<[string, any]> = [];
+      (service as any).channel = {
+        assertQueue: async (queue: string, options: unknown) => {
+          asserted.push([queue, options]);
+        },
+        bindQueue: async () => undefined,
+        consume: async () => ({ consumerTag: 'tag' }),
+      };
+      await service.subscribe('q', 'subscription.*', async () => undefined);
+
+      expect(asserted).toEqual([
+        ['q', { durable: true }],
+        [
+          'q.retry',
+          {
+            durable: true,
+            arguments: {
+              'x-message-ttl': 10_000,
+              'x-dead-letter-exchange': '',
+              'x-dead-letter-routing-key': 'q',
+            },
+          },
+        ],
+        ['q.dead', { durable: true }],
+      ]);
+    });
+
+    it('a first failure goes to q.retry with x-retry-count 1, then the original is acked', async () => {
+      const { service, acked, sent, deliver } = build();
+      await service.subscribe('q', 'subscription.*', async () => {
+        throw fail;
+      });
+
+      deliver(message() as any);
+      await settle();
+
+      expect(sent).toEqual([
+        {
+          queue: 'q.retry',
+          headers: {
+            'x-retry-count': 1,
+            'x-original-routing-key': 'subscription.approved',
+          },
+        },
+      ]);
+      expect(acked).toHaveLength(1);
+    });
+
+    it('still failing after 3 retries: parked in q.dead with the reason', async () => {
+      const { service, sent, deliver } = build();
+      await service.subscribe('q', 'subscription.*', async () => {
+        throw fail;
+      });
+
+      deliver(message(3) as any);
+      await settle();
+
+      expect(sent[0]).toMatchObject({
+        queue: 'q.dead',
+        headers: { 'x-retry-count': 3, 'x-dead-reason': 'mongo down' },
+      });
+    });
+
+    it('a permanent failure (bad event) goes straight to q.dead, no retry', async () => {
+      const { service, sent, deliver } = build();
+      await service.subscribe(
+        'q',
+        'subscription.*',
+        async () => {
+          throw new BadRequestException('amount must be a number');
+        },
+        {
+          isPermanentError: (error) =>
+            error instanceof HttpException && error.getStatus() < 500,
+        },
+      );
+
+      deliver(message() as any);
+      await settle();
+
+      expect(sent[0]).toMatchObject({
+        queue: 'q.dead',
+        headers: { 'x-retry-count': 0 },
+      });
+    });
   });
 
   it('ignores consumer-cancel notifications (null message)', async () => {

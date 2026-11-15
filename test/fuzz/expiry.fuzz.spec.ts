@@ -8,6 +8,9 @@ import {
   createWorld,
   DAY_MS,
   dataViolations,
+  makeCatalogPlan,
+  paymentRows,
+  seedSubscription,
   silenceLogs,
   World,
 } from './support/harness';
@@ -248,5 +251,134 @@ describe('fuzz: subscription expiry job', () => {
     } finally {
       world.dispose();
     }
+  });
+});
+
+describe('unpaid renewal / plan-change requests are cancelled after 5 hours', () => {
+  const HOUR_MS = 60 * 60 * 1000;
+  const OWNER = 'user-unpaid';
+  const SUB = 'sub-unpaid';
+  let world: World;
+
+  beforeEach(async () => {
+    jest.useFakeTimers({ now: NOW });
+    world = createWorld();
+    world.planApi.respondWithPlans([
+      makeCatalogPlan({
+        id: 'plan-a',
+        tier: 'Standard',
+        price: 20,
+        tokenCredit: 100,
+        billingCycle: 'MONTHLY',
+        userRole: 'GARAGE',
+      }),
+      makeCatalogPlan({
+        id: 'plan-b',
+        tier: 'Pro',
+        price: 50,
+        tokenCredit: 600,
+        billingCycle: 'YEARLY',
+        userRole: 'GARAGE',
+      }),
+    ]);
+    await seedSubscription(world, {
+      userId: OWNER,
+      subscriptionId: SUB,
+      planId: 'plan-a',
+      tier: 'Standard',
+      tokensGranted: 7,
+      expAt: new Date(NOW + 10 * DAY_MS).toISOString(),
+    });
+  });
+  afterEach(() => {
+    world.dispose();
+    jest.useRealTimers();
+  });
+
+  /** Creates a renewal request that was made `hoursAgo` hours before now. */
+  async function renewalMade(hoursAgo: number): Promise<string> {
+    const { billing } = await world.billingService.requestRenewal(OWNER, SUB);
+    const doc = world.billingCol.docs.get(billing.id) as Record<
+      string,
+      unknown
+    >;
+    doc.createdAt = new Date(NOW - hoursAgo * HOUR_MS);
+    return billing.id;
+  }
+  const row = (id: string) =>
+    billingRows(world).find((b) => String(b.id) === id) as Record<string, any>;
+  const current = () =>
+    billingRows(world).find((b) => b.status === 'PAID') as Record<string, any>;
+
+  it('returns the payment deadline (created + 5h) with the request', async () => {
+    const result = await world.billingService.requestRenewal(OWNER, SUB);
+
+    expect(
+      new Date(result.payment.paymentDeadline as string).getTime() -
+        new Date(result.billing.createdAt).getTime(),
+    ).toBe(5 * HOUR_MS);
+  });
+
+  it('an unpaid request older than 5h is CANCELLED; the current plan and tokens are untouched', async () => {
+    const before = { ...current() };
+    const id = await renewalMade(6);
+
+    await runJob(world);
+
+    expect(row(id)).toMatchObject({
+      status: 'CANCELLED',
+      cancellationReason: 'Payment not submitted within 5 hours',
+    });
+    expect(current()).toMatchObject({
+      status: 'PAID',
+      planId: before.planId,
+      tokenBalance: before.tokenBalance,
+    });
+    expect(world.oneSignal.calls.at(-1)).toMatchObject({
+      externalUserId: OWNER,
+      heading: 'Request expired',
+    });
+  });
+
+  it('after the cancel the user can ask again (no longer blocked)', async () => {
+    await renewalMade(6);
+    await runJob(world);
+
+    await expect(
+      world.billingService.requestPlanChange(OWNER, 'GARAGE', SUB, 'plan-b'),
+    ).resolves.toMatchObject({ billing: { status: 'PENDING' } });
+  });
+
+  it('an unpaid request younger than 5h stays PENDING', async () => {
+    const id = await renewalMade(4);
+
+    await runJob(world);
+
+    expect(row(id).status).toBe('PENDING');
+  });
+
+  it('a request with a receipt uploaded stays PENDING for the admin, however old', async () => {
+    const id = await renewalMade(48);
+    await world.paymentService.submitPayment(OWNER, {
+      billingId: id,
+      transactionHash: 'tx-1',
+    });
+    expect(paymentRows(world)).toHaveLength(1);
+
+    await runJob(world);
+
+    expect(row(id).status).toBe('PENDING');
+  });
+
+  it('a cancelled request cannot take a receipt any more', async () => {
+    const id = await renewalMade(6);
+    await runJob(world);
+
+    await expect(
+      world.paymentService.submitPayment(OWNER, {
+        billingId: id,
+        transactionHash: 'tx-late',
+      }),
+    ).rejects.toThrow('Payment can only be submitted for a pending');
   });
 });

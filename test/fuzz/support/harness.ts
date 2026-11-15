@@ -4,7 +4,7 @@ import { Test } from '@nestjs/testing';
 import { ObjectId } from 'mongodb';
 import request from 'supertest';
 import { AppModule } from '../../../src/app.module';
-import { SubscriptionEventConsumer } from '../../../src/consumer/subscriptionEvent';
+import { SubscriptionEventConsumer } from '../../../src/consumer/subscription-event.consumer';
 import {
   AdminBillingController,
   AdminTokenAttemptController,
@@ -13,21 +13,21 @@ import {
   HealthController,
   InternalBillingController,
 } from '../../../src/controller';
-import type { SubscriptionApprovedEvent } from '../../../src/entities/subscriptionEvent';
-import { MicroserviceTokenSdk } from '../../../src/graphql/context/microserviceTokenSdk';
-import { BillingRepository } from '../../../src/repository/billing';
-import { PaymentRepository } from '../../../src/repository/payment';
-import { TokenAttemptRepository } from '../../../src/repository/tokenAttempt';
-import { TokenUsageRepository } from '../../../src/repository/tokenUsage';
-import { BillingService } from '../../../src/service/billing';
-import { InternalBillingService } from '../../../src/service/internalBilling';
-import { PlanService } from '../../../src/service/plan';
-import { PaymentService } from '../../../src/service/payment';
-import { GlobalExceptionFilter } from '../../../src/utils/exceptionFilter';
-import { OneSignalService } from '../../../src/utils/oneSignalUtils';
-import { RabbitMQService } from '../../../src/utils/rabbitmqUtils';
-import { RedisService } from '../../../src/utils/redisUtils';
-import { S3Service } from '../../../src/utils/s3Utils';
+import type { SubscriptionApprovedEvent } from '../../../src/entities/subscription-event.entity';
+import { MicroserviceTokenSdk } from '../../../src/graphql/context/microservice-token-sdk';
+import { BillingRepository } from '../../../src/repository/billing.repository';
+import { PaymentRepository } from '../../../src/repository/payment.repository';
+import { TokenAttemptRepository } from '../../../src/repository/token-attempt.repository';
+import { TokenUsageRepository } from '../../../src/repository/token-usage.repository';
+import { BillingService } from '../../../src/service/billing.service';
+import { InternalBillingService } from '../../../src/service/internal-billing.service';
+import { PlanService } from '../../../src/service/plan.service';
+import { PaymentService } from '../../../src/service/payment.service';
+import { GlobalExceptionFilter } from '../../../src/utils/global-exception.filter';
+import { OneSignalService } from '../../../src/utils/one-signal.service';
+import { RabbitMQService } from '../../../src/utils/rabbitmq.service';
+import { RedisService } from '../../../src/utils/redis.service';
+import { S3Service } from '../../../src/utils/s3.service';
 import { FUZZ_SERVICE_CODE, FUZZ_SOS_KEY } from './env';
 import {
   FakePlanService,
@@ -110,7 +110,7 @@ export function createWorld(options: { yields?: number[] } = {}): World {
   const planApi = new FakePlanService();
   planApi.install();
 
-  const planService = new PlanService();
+  const planService = new PlanService(redis as unknown as RedisService);
   const paymentService = new PaymentService(
     paymentRepo,
     billingRepo,

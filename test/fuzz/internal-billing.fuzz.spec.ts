@@ -1,9 +1,9 @@
 import './support/env';
 import { INestApplication } from '@nestjs/common';
 import fc from 'fast-check';
-import { InternalBillingService } from '../../src/service/internalBilling';
-import { RabbitMQService } from '../../src/utils/rabbitmqUtils';
-import { RedisService } from '../../src/utils/redisUtils';
+import { InternalBillingService } from '../../src/service/internal-billing.service';
+import { RabbitMQService } from '../../src/utils/rabbitmq.service';
+import { RedisService } from '../../src/utils/redis.service';
 import { yieldScheduleArb } from './support/arbitraries';
 import { assertProperty } from './support/fuzzConfig';
 import {
@@ -109,7 +109,7 @@ describe('internal billing routes for the SOS service', () => {
   });
 
   describe('GET /internal/billings/verify', () => {
-    it('an active plan with tokens can be used; the role is echoed uppercased', async () => {
+    it('an active plan with tokens can be used; the role is echoed as SOS sent it (only trimmed)', async () => {
       await seedSubscription(world, {
         userId: USER,
         planId: 'plan_pro',
@@ -130,7 +130,7 @@ describe('internal billing routes for the SOS service', () => {
         billingId: expect.any(String),
         planId: 'plan_pro',
         tier: 'Pro',
-        userRole: 'GARAGE',
+        userRole: 'garage',
         tokenBalance: 12,
         expired: false,
         canUse: true,
@@ -212,19 +212,20 @@ describe('internal billing routes for the SOS service', () => {
       expect(balanceOf(world)).toBe(3);
     });
 
-    it('the role on the approval event is stored and accepted', async () => {
+    it('the role on the approval event is stored exactly as sent and accepted', async () => {
       await seedSubscription(world, {
         userId: USER,
-        userRole: 'GARAGE',
+        userRole: 'user',
         tokensGranted: 3,
       });
 
-      expect(billingRows(world)[0].userRole).toBe('GARAGE');
+      // Kept as SSO / subscription sent it: "user" stays "user", never re-cased.
+      expect(billingRows(world)[0].userRole).toBe('user');
 
-      const res = await verify(app, USER, 'garage');
+      const res = await verify(app, USER, 'USER');
 
       expect(res.status).toBe(200);
-      expect(res.body.data).toMatchObject({ userRole: 'GARAGE', canUse: true });
+      expect(res.body.data).toMatchObject({ userRole: 'USER', canUse: true });
     });
 
     // SOS collapses GARAGE into MECHANIC and CUSTOM/CUSTOMER into USER before

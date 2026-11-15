@@ -38,7 +38,7 @@ counterexample (for state-machine tests, also the operation sequence and a dump 
 
 | # | Bug | Fix |
 |---|---|---|
-| 1 | `POST /billings` had no validation: `{}` stored a blank billing; a bad date stored an Invalid Date row and *then* returned 500 | `assertValidCreateBillingInput` (`src/utils/inputValidation.ts`) |
+| 1 | `POST /billings` had no validation: `{}` stored a blank billing; a bad date stored an Invalid Date row and *then* returned 500 | `assertValidCreateBillingInput` (`src/utils/input-validation.util.ts`) |
 | 2 | Oversized body returned 500 (body-parser's 413 mapped to "Internal server error") | `GlobalExceptionFilter` keeps exposed 4xx http-errors |
 | 3 | A poison RabbitMQ message (`JSON.parse` throw) escaped the consume callback; amqplib then tears the connection down and the unacked message returns after restart. There is no reconnect logic, so the service stops consuming/publishing | parse inside try, `nack(…, false, false)` |
 | 4 | Malformed `subscription.approved` events were persisted (`subscriptionId: 0`, `amount: "abc"`, missing dates → crash in `derivePeriod`) | `assertValidApprovalEvent`; consumer also guards non-object / non-string `eventType` |
@@ -48,7 +48,7 @@ counterexample (for state-machine tests, also the operation sequence and a dump 
 | 8 | `user-context` with wrong-typed fields (`TokenStatus: 1`, `role: []`) → TypeError → 500; non-string / blank `uuid` accepted as a caller id | type-checked in `MicroserviceTokenSdk` |
 | 9 | Medusa: `null`/odd bodies → TypeError 500; negative / NaN price or negative token credit copied into billing rows; no timeout (a stalled Medusa hung the request forever); non-string currency crashed | structure checks, `assertUsablePlan` (503), `PLAN_SERVICE_TIMEOUT_MS` (default 10 s) |
 | 10 | `reject`/`cancel` accepted a missing reason (push said "rejected: undefined"); `adminId` of any type was published as `approvedBy`; `PATCH …/status` wrote any string; repeated `?userId=` was forwarded to the query | validated (400) |
-| 12 | Receipt uploads had no size or type limit (any file, any size, buffered in memory) | `src/utils/receiptValidation.ts`: content-sniffed JPEG / PNG / WebP / HEIC-HEIF / PDF, 15 MB cap (multer cuts off oversize with 413), stored under the detected type + extension. The declared MIME type and filename are ignored on purpose, because phones send `application/octet-stream`, `image/jpg`, or a HEIC labelled as JPEG |
+| 12 | Receipt uploads had no size or type limit (any file, any size, buffered in memory) | `src/utils/receipt-validation.util.ts`: content-sniffed JPEG / PNG / WebP / HEIC-HEIF / PDF, 15 MB cap (multer cuts off oversize with 413), stored under the detected type + extension. The declared MIME type and filename are ignored on purpose, because phones send `application/octet-stream`, `image/jpg`, or a HEIC labelled as JPEG |
 | 11 | S3 receipt key kept the whole client-chosen extension (thousands of chars) | only `.[a-z0-9]{1,16}` is kept |
 
 New 400 messages: `userId is required`, `amount must be a non-negative number`, `currency is required`,

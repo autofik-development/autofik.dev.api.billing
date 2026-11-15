@@ -4,8 +4,9 @@
  *
  * - SSO issues lowercase `user`, `garage`, `mechanic`, `single-garage`,
  *   `multiple-garage`.
- * - The subscription service stores `GARAGE`, `MECHANIC` or `CUSTOM` and is
- *   what billing records on the billing row.
+ * - The subscription service passes the SSO role on unchanged (`user`,
+ *   `mechanic`, ...); older subscriptions say `GARAGE`, `MECHANIC` or
+ *   `CUSTOM`. Billing records it on the billing row as it arrived.
  * - SOS collapses everything to `USER` or `MECHANIC` before it calls verify,
  *   so a GARAGE customer's request says `MECHANIC`.
  *
@@ -53,11 +54,38 @@ export function rolesMatch(stored: string, presented: string): boolean {
   return storedFamily !== undefined && storedFamily === presentedFamily;
 }
 
-/** What billing stores on a row: trimmed and uppercased, or nothing at all. */
+/**
+ * Stricter than rolesMatch, for choosing a plan: a mechanic must not buy a
+ * garage plan, so only spellings of the SAME account type match - SSO's
+ * "user" and the catalogue's "CUSTOMER" (or older "CUSTOM") are one customer;
+ * "single-garage" / "multiple-garage" are garages. Unknown spellings compare
+ * literally.
+ */
+export function planRoleMatches(planRole: string, userRole: string): boolean {
+  return planRoleGroup(planRole) === planRoleGroup(userRole);
+}
+
+function planRoleGroup(role: string): string {
+  const normalized = role.trim().toUpperCase();
+
+  if (CONSUMER_ROLES.has(normalized)) {
+    return 'CUSTOMER';
+  }
+  if (normalized.endsWith('GARAGE')) {
+    return 'GARAGE';
+  }
+  return normalized;
+}
+
+/**
+ * What billing stores on a row: the role exactly as it arrived (only trimmed),
+ * never renamed or re-cased - "user" stays "user". Comparisons above ignore
+ * case and spelling, so the stored value can stay original.
+ */
 export function normaliseRole(role: unknown): string | undefined {
   if (typeof role !== 'string') {
     return undefined;
   }
 
-  return role.trim().toUpperCase() || undefined;
+  return role.trim() || undefined;
 }

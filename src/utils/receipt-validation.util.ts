@@ -1,5 +1,5 @@
 import { BadRequestException } from '@nestjs/common';
-import type { UploadableFile } from './s3Utils';
+import type { UploadableFile } from './s3.service';
 
 /**
  * Largest receipt accepted. Also enforced by the multer interceptor so an
@@ -123,4 +123,92 @@ export function validateReceipt(file: UploadableFile): ValidatedReceipt {
   }
 
   return { mimetype: detected.mimetype, extension: detected.extension };
+}
+
+/** A storage key we could have written: a relative path of safe characters. */
+const SAFE_RECEIPT_KEY = /^[A-Za-z0-9][A-Za-z0-9/_.-]{0,511}$/;
+
+/**
+ * The app may upload the receipt image to S3 itself and send its address as
+ * text (receiptUrl / receiptKey) instead of the file. That text must point at
+ * OUR storage, so the admin is never shown a link to another site, a
+ * `javascript:` link, an internal address, or a `../` path:
+ * - receiptUrl: same scheme and host as S3_FILE_URL, under its path, no `..`.
+ * - receiptKey: a relative path of safe characters, no `..`.
+ * Not checked here: that the object exists, or which user uploaded it.
+ * With S3_FILE_URL unset no receiptUrl is accepted (fail closed).
+ */
+export function assertTrustedReceiptReference(
+  input: { receiptUrl?: unknown; receiptKey?: unknown },
+  storageBaseUrl: string | undefined = process.env.S3_FILE_URL,
+): void {
+  if (isPresent(input.receiptUrl)) {
+    if (
+      typeof input.receiptUrl !== 'string' ||
+      !isInStorage(input.receiptUrl, storageBaseUrl)
+    ) {
+      throw new BadRequestException('Receipt must be uploaded to our storage');
+    }
+  }
+
+  if (isPresent(input.receiptKey)) {
+    if (
+      typeof input.receiptKey !== 'string' ||
+      !SAFE_RECEIPT_KEY.test(input.receiptKey) ||
+      input.receiptKey.includes('..')
+    ) {
+      throw new BadRequestException('Invalid receipt key');
+    }
+  }
+}
+
+function isPresent(value: unknown): boolean {
+  return value !== undefined && value !== null && value !== '';
+}
+
+function isInStorage(
+  value: string,
+  storageBaseUrl: string | undefined,
+): boolean {
+  // `..` in any spelling (also encoded, which the URL parser would resolve):
+  // the address we store and show must be the address that is checked.
+  if (/\.\.|%2e/i.test(value)) {
+    return false;
+  }
+
+  const base = parseUrl((storageBaseUrl ?? '').trim());
+  const url = parseUrl(value.trim());
+  if (!base || !url || url.username || url.password) {
+    return false;
+  }
+
+  const basePath = base.pathname.endsWith('/')
+    ? base.pathname
+    : `${base.pathname}/`;
+  let path: string;
+  try {
+    path = decodeURIComponent(url.pathname);
+  } catch {
+    return false;
+  }
+
+  return (
+    url.protocol === base.protocol &&
+    url.host === base.host &&
+    url.pathname.startsWith(basePath) &&
+    url.pathname.length > basePath.length &&
+    !path.includes('..') &&
+    !path.includes(String.fromCharCode(92)) // no backslash
+  );
+}
+
+function parseUrl(value: string): URL | undefined {
+  try {
+    const url = new URL(value);
+    return url.protocol === 'https:' || url.protocol === 'http:'
+      ? url
+      : undefined;
+  } catch {
+    return undefined;
+  }
 }

@@ -4,7 +4,30 @@ import {
   NotFoundException,
   ServiceUnavailableException,
 } from '@nestjs/common';
-import { PlanService } from '../../src/service/plan';
+import { PlanService } from '../../src/service/plan.service';
+import type { RedisService } from '../../src/utils/redis.service';
+
+/** A fresh in-memory cache per service, so every test starts with an empty plan cache. */
+function memoryRedis(): RedisService {
+  const store = new Map<string, string>();
+  return {
+    get: async (key: string) => {
+      const value = store.get(key);
+      return value ? JSON.parse(value) : undefined;
+    },
+    set: async (key: string, value: unknown) => {
+      store.set(key, JSON.stringify(value));
+    },
+    setIfAbsent: async (key: string, value: unknown) => {
+      if (store.has(key)) return false;
+      store.set(key, JSON.stringify(value));
+      return true;
+    },
+    del: async (key: string) => {
+      store.delete(key);
+    },
+  } as unknown as RedisService;
+}
 
 function jsonResponse(status: number, body: unknown): Response {
   return {
@@ -20,8 +43,8 @@ describe('PlanService', () => {
 
   beforeEach(() => {
     process.env.PLAN_SERVICE_URL = 'http://super-admin.test/';
-    process.env.PLAN_SERVICE_KEY = 'service-key-for-billing';
-    service = new PlanService();
+    process.env['X-Service-Key'] = 'service-key-for-billing';
+    service = new PlanService(memoryRedis());
     fetchMock = jest.fn();
     (global as unknown as { fetch: typeof fetch }).fetch =
       fetchMock as unknown as typeof fetch;
@@ -30,7 +53,7 @@ describe('PlanService', () => {
   afterEach(() => {
     jest.clearAllMocks();
     delete process.env.PLAN_SERVICE_URL;
-    delete process.env.PLAN_SERVICE_KEY;
+    delete process.env['X-Service-Key'];
   });
 
   describe('plan service request', () => {
@@ -51,7 +74,7 @@ describe('PlanService', () => {
 
     it('refuses with 503 and calls nothing when PLAN_SERVICE_URL is unset', async () => {
       delete process.env.PLAN_SERVICE_URL;
-      const unconfigured = new PlanService();
+      const unconfigured = new PlanService(memoryRedis());
 
       await expect(unconfigured.getPlan('plan-1')).rejects.toThrow(
         new ServiceUnavailableException('Plan service is not configured'),

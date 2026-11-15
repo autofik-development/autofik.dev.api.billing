@@ -1,11 +1,11 @@
 import { BadRequestException } from '@nestjs/common';
-import type { CreateBillingInput } from '../entities/billing';
-import type { SubscriptionApprovedEvent } from '../entities/subscriptionEvent';
+import type { CreateBillingInput } from '../entities/billing.entity';
+import type { SubscriptionApprovedEvent } from '../entities/subscription-event.entity';
 import {
   TOKEN_ATTEMPT_RESULTS,
   type TokenAttemptQuery,
   type TokenAttemptResult,
-} from '../entities/tokenAttempt';
+} from '../entities/token-attempt.entity';
 import { BILLING_STATUSES, type BillingStatus } from '../enum';
 
 export const isNonEmptyString = (value: unknown): value is string =>
@@ -148,8 +148,8 @@ const USER_ROLE_PATTERN = /^[A-Za-z][A-Za-z0-9_-]{0,63}$/;
  * The required `userRole` query parameter on GET /internal/billings/verify:
  * the customer's SSO role as the SOS service resolved it. Billing stores no
  * role of its own on the request, so a missing or blank value is refused
- * rather than guessed. The value is normalised to uppercase, the same way
- * MicroserviceTokenSdk and PlanService treat roles. Note Express turns a
+ * rather than guessed. The value is kept as SOS sent it (only trimmed), never
+ * re-cased; verify compares it with rolesMatch, which ignores case. Note Express turns a
  * repeated query parameter into an array, which is rejected below.
  */
 export function parseUserRole(value: unknown): string {
@@ -168,7 +168,7 @@ export function parseUserRole(value: unknown): string {
       'userRole must be 1-64 characters: a letter then A-Z a-z 0-9 _ -',
     );
   }
-  return trimmed.toUpperCase();
+  return trimmed;
 }
 
 const MAX_PAGE_SIZE = 100;
@@ -238,4 +238,11 @@ export function parseTokenAttemptQuery(
 /** Free-text reasons (reject / cancel) are stored and echoed in push notifications. */
 export function assertReason(reason: unknown): asserts reason is string {
   requireString(reason, 'reason');
+}
+
+/** planId of a plan-change request: a non-empty string (400 otherwise). */
+export function assertPlanId(planId: unknown): asserts planId is string {
+  if (typeof planId !== 'string' || planId.trim() === '') {
+    throw new BadRequestException('planId must be a non-empty string');
+  }
 }

@@ -4,15 +4,16 @@ import {
   Logger,
   NotFoundException,
 } from '@nestjs/common';
-import { Billing } from '../../src/entities/billing';
-import { PaymentTransaction } from '../../src/entities/payment';
-import { SubscriptionApprovedEvent } from '../../src/entities/subscriptionEvent';
-import { BillingRepository } from '../../src/repository/billing';
-import { RabbitMQService } from '../../src/utils/rabbitmqUtils';
-import { RedisService } from '../../src/utils/redisUtils';
-import { BillingService } from '../../src/service/billing';
-import { PlanService } from '../../src/service/plan';
-import { PaymentService } from '../../src/service/payment';
+import { Billing } from '../../src/entities/billing.entity';
+import { PaymentTransaction } from '../../src/entities/payment.entity';
+import { SubscriptionApprovedEvent } from '../../src/entities/subscription-event.entity';
+import { BillingRepository } from '../../src/repository/billing.repository';
+import { RabbitMQService } from '../../src/utils/rabbitmq.service';
+import { RedisService } from '../../src/utils/redis.service';
+import { BillingService } from '../../src/service/billing.service';
+import { PlanService } from '../../src/service/plan.service';
+import { PaymentService } from '../../src/service/payment.service';
+import { OneSignalService } from '../../src/utils/one-signal.service';
 
 describe('BillingService', () => {
   let service: BillingService;
@@ -21,6 +22,7 @@ describe('BillingService', () => {
   let rabbitMQService: jest.Mocked<RabbitMQService>;
   let planService: jest.Mocked<PlanService>;
   let paymentService: jest.Mocked<PaymentService>;
+  let oneSignalService: jest.Mocked<OneSignalService>;
 
   const baseBilling: Billing = {
     id: '507f1f77bcf86cd799439011',
@@ -53,6 +55,9 @@ describe('BillingService', () => {
       findByUserId: jest.fn(),
       list: jest.fn(),
       updateStatus: jest.fn(),
+      // unpaid-request timeout (checkExpirations): none pending by default
+      findPendingRequestsCreatedBefore: jest.fn().mockResolvedValue([]),
+      cancelPendingRequest: jest.fn(),
     } as unknown as jest.Mocked<BillingRepository>;
 
     redisService = {
@@ -75,12 +80,17 @@ describe('BillingService', () => {
       updatePaymentStatus: jest.fn(),
     } as unknown as jest.Mocked<PaymentService>;
 
+    oneSignalService = {
+      notify: jest.fn().mockResolvedValue(undefined),
+    } as unknown as jest.Mocked<OneSignalService>;
+
     service = new BillingService(
       billingRepository,
       redisService,
       rabbitMQService,
       planService,
       paymentService,
+      oneSignalService,
     );
   });
 
@@ -262,6 +272,8 @@ describe('BillingService', () => {
       expect(result.payment).toEqual({
         qrImage: 'https://cdn.example/khqr.jpg',
         deepLink: 'https://bank.example/pay?key=khqr',
+        // Receipt must be uploaded before this (created + 5h by default).
+        paymentDeadline: expect.any(String),
       });
     });
 
@@ -640,7 +652,10 @@ describe('BillingService', () => {
     it('returns the cached value without hitting the repository', async () => {
       redisService.get.mockResolvedValue(baseBilling);
 
-      const result = await service.findById('507f1f77bcf86cd799439011');
+      const result = await service.findById(
+        'user-1',
+        '507f1f77bcf86cd799439011',
+      );
 
       expect(billingRepository.findById).not.toHaveBeenCalled();
       expect(result).toBe(baseBilling);
@@ -650,7 +665,10 @@ describe('BillingService', () => {
       redisService.get.mockResolvedValue(undefined);
       billingRepository.findById.mockResolvedValue(baseBilling);
 
-      const result = await service.findById('507f1f77bcf86cd799439011');
+      const result = await service.findById(
+        'user-1',
+        '507f1f77bcf86cd799439011',
+      );
 
       expect(billingRepository.findById).toHaveBeenCalledWith(
         '507f1f77bcf86cd799439011',
@@ -668,9 +686,24 @@ describe('BillingService', () => {
       billingRepository.findById.mockResolvedValue(undefined);
 
       await expect(
-        service.findById('507f1f77bcf86cd799439099'),
+        service.findById('user-1', '507f1f77bcf86cd799439099'),
       ).rejects.toThrow(NotFoundException);
     });
+
+    it.each([
+      ['cached', true],
+      ['stored', false],
+    ])(
+      'refuses a %s billing that belongs to another user (403)',
+      async (_label, cached) => {
+        redisService.get.mockResolvedValue(cached ? baseBilling : undefined);
+        billingRepository.findById.mockResolvedValue(baseBilling);
+
+        await expect(
+          service.findById('someone-else', '507f1f77bcf86cd799439011'),
+        ).rejects.toThrow(ForbiddenException);
+      },
+    );
   });
 
   describe('updateStatus', () => {

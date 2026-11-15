@@ -4,8 +4,8 @@ import {
   createConfiguration,
   createNotificationWithRetry,
 } from '@onesignal/node-onesignal';
-import { oneSignalConfig } from '../config/oneSignalConfig';
-import { errorMessage, errorStack } from './errorUtils';
+import { oneSignalConfig } from '../config/one-signal.config';
+import { errorMessage, errorStack } from './error.util';
 
 export interface NotifyInput {
   externalUserId: string;
