@@ -1,7 +1,10 @@
 import './support/env';
 import { INestApplication } from '@nestjs/common';
 import fc from 'fast-check';
-import { InternalBillingService } from '../../src/service/internal-billing.service';
+import {
+  InternalBillingService,
+  ROLE_MISMATCH_MESSAGE,
+} from '../../src/service/internal-billing.service';
 import { RabbitMQService } from '../../src/utils/rabbitmq.service';
 import { RedisService } from '../../src/utils/redis.service';
 import { yieldScheduleArb } from './support/arbitraries';
@@ -43,12 +46,24 @@ const verify = (
     .query(userRole === null ? { userId } : { userId, userRole })
     .set(headers);
 
+/**
+ * userRole is required on consume too, so it rides along by default;
+ * userRole: null leaves it out of the body.
+ */
 const consume = (
   app: INestApplication,
   body: Record<string, unknown>,
   headers = sosKeyHeaders(),
-) =>
-  http(app).post('/internal/billings/tokens/consume').set(headers).send(body);
+) => {
+  const sent: Record<string, unknown> = { userRole: 'GARAGE', ...body };
+  if (sent.userRole === null) {
+    delete sent.userRole;
+  }
+  return http(app)
+    .post('/internal/billings/tokens/consume')
+    .set(headers)
+    .send(sent);
+};
 
 const balanceOf = (world: World): number =>
   billingRows(world).find((row) => row.status === 'PAID')?.tokenBalance;
@@ -396,6 +411,7 @@ describe('internal billing routes for the SOS service', () => {
       expect(res.body.data).toEqual({
         userId: USER,
         billingId: expect.any(String),
+        userRole: 'GARAGE',
         requestId: 'sos-job-1',
         consumed: 1,
         tokenBalance: 11,
@@ -408,6 +424,7 @@ describe('internal billing routes for the SOS service', () => {
       expect(usage).toMatchObject({
         requestId: 'sos-job-1',
         userId: USER,
+        userRole: 'GARAGE',
         status: 'DONE',
         balanceBefore: 12,
         balanceAfter: 11,
@@ -420,9 +437,117 @@ describe('internal billing routes for the SOS service', () => {
         eventType: 'billing.tokens_consumed',
         userId: USER,
         subscriptionId: 'sub-9',
+        userRole: 'GARAGE',
         requestId: 'sos-job-1',
         consumed: 1,
         tokenBalance: 11,
+      });
+    });
+
+    describe('userRole', () => {
+      it.each([
+        ['missing', null, 'userRole is required'],
+        ['empty', '', 'userRole is required'],
+        ['not a string', 7, 'userRole must be a string'],
+        [
+          'an unsafe value',
+          'GARAGE;drop',
+          'userRole must be 1-64 characters: a letter then A-Z a-z 0-9 _ -',
+        ],
+      ])(
+        'a %s userRole is refused with 400 and cuts nothing',
+        async (_, userRole, message) => {
+          await seedSubscription(world, {
+            userId: USER,
+            userRole: 'GARAGE',
+            tokensGranted: 5,
+          });
+
+          const res = await consume(app, {
+            userId: USER,
+            requestId: 'job-role',
+            userRole,
+          });
+
+          expect(res.status).toBe(400);
+          expect(res.body.message).toBe(message);
+          expect(balanceOf(world)).toBe(5);
+          expect(world.tokenUsageCol.docs.size).toBe(0);
+        },
+      );
+
+      // Same families as verify: SOS may send GARAGE as MECHANIC and
+      // CUSTOM / CUSTOMER as USER.
+      it.each([
+        ['GARAGE', 'GARAGE'],
+        ['GARAGE', 'MECHANIC'],
+        ['user', 'USER'],
+        ['CUSTOM', 'CUSTOMER'],
+      ])(
+        'a %s billing accepts a %s caller and cuts 1 token',
+        async (stored, presented) => {
+          await seedSubscription(world, {
+            userId: USER,
+            userRole: stored,
+            tokensGranted: 5,
+          });
+
+          const res = await consume(app, {
+            userId: USER,
+            requestId: 'job-role',
+            userRole: presented,
+          });
+
+          expect(res.status).toBe(200);
+          expect(res.body.data).toMatchObject({
+            userRole: presented,
+            tokenBalance: 4,
+          });
+          expect(balanceOf(world)).toBe(4);
+        },
+      );
+
+      it.each([
+        ['GARAGE', 'USER'],
+        ['CUSTOM', 'MECHANIC'],
+      ])(
+        'a %s billing refuses a %s caller with 403 and cuts nothing',
+        async (stored, presented) => {
+          await seedSubscription(world, {
+            userId: USER,
+            userRole: stored,
+            tokensGranted: 5,
+          });
+
+          const res = await consume(app, {
+            userId: USER,
+            requestId: 'job-role',
+            userRole: presented,
+          });
+
+          expect(res.status).toBe(403);
+          expect(res.body.message).toBe(ROLE_MISMATCH_MESSAGE);
+          expect(balanceOf(world)).toBe(5);
+          expect(world.tokenUsageCol.docs.size).toBe(0);
+          expect(
+            world.rabbit.published.some(
+              (p) => p.routingKey === 'billing.tokens_consumed',
+            ),
+          ).toBe(false);
+        },
+      );
+
+      it('a billing row with no stored role is let through: legacy rows still work', async () => {
+        await seedSubscription(world, { userId: USER, tokensGranted: 5 });
+
+        const res = await consume(app, {
+          userId: USER,
+          requestId: 'job-legacy',
+          userRole: 'ANYTHING',
+        });
+
+        expect(res.status).toBe(200);
+        expect(balanceOf(world)).toBe(4);
       });
     });
 
@@ -595,7 +720,11 @@ describe('internal billing routes for the SOS service', () => {
 
               const results = await Promise.allSettled(
                 Array.from({ length: callers }, (_, i) =>
-                  local.internalBillingService.consumeToken(USER, `job-${i}`),
+                  local.internalBillingService.consumeToken(
+                    USER,
+                    `job-${i}`,
+                    'GARAGE',
+                  ),
                 ),
               );
 
@@ -638,7 +767,11 @@ describe('internal billing routes for the SOS service', () => {
 
               const results = await Promise.allSettled(
                 Array.from({ length: callers }, () =>
-                  local.internalBillingService.consumeToken(USER, 'job-same'),
+                  local.internalBillingService.consumeToken(
+                    USER,
+                    'job-same',
+                    'GARAGE',
+                  ),
                 ),
               );
 
@@ -688,6 +821,7 @@ describe('internal billing routes for the SOS service', () => {
                   instances[i % 2].consumeToken(
                     USER,
                     sameRequestId ? 'job-same' : `job-${i}`,
+                    'GARAGE',
                   ),
                 ),
               );

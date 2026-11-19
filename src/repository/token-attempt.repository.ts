@@ -31,6 +31,9 @@ export class TokenAttemptRepository {
     if (query.requestId) {
       where.requestId = query.requestId;
     }
+    if (query.userRole) {
+      where.userRole = query.userRole;
+    }
     if (query.result) {
       where.result = query.result;
     }
@@ -62,6 +65,7 @@ export class TokenAttemptRepository {
       requestId: attempt.requestId ?? undefined,
       userId: attempt.userId ?? undefined,
       billingId: attempt.billingId ?? undefined,
+      userRole: attempt.userRole ?? undefined,
       result: attempt.result,
       httpStatus: attempt.httpStatus,
       message: attempt.message,

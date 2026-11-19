@@ -30,6 +30,9 @@ export class TokenUsageEntity {
   @Column()
   billingId!: string;
 
+  @Column({ nullable: true })
+  userRole?: string;
+
   /** PENDING while the cut is in flight, DONE once the balance was decremented. */
   @Column()
   status!: TokenUsageStatus;
@@ -52,6 +55,7 @@ export interface TokenUsage {
   requestId: string;
   userId: string;
   billingId: string;
+  userRole?: string;
   status: TokenUsageStatus;
   balanceBefore?: number;
   balanceAfter?: number;
@@ -79,6 +83,7 @@ export interface BillingVerification {
 export interface TokenConsumption {
   userId: string;
   billingId: string;
+  userRole?: string;
   requestId: string;
   consumed: 1;
   tokenBalance: number;
@@ -93,6 +98,7 @@ export interface TokensConsumedEvent {
   userId: string;
   subscriptionId?: string;
   billingId: string;
+  userRole?: string;
   requestId: string;
   consumed: 1;
   /** Absolute balance after the cut, as approve/renew events carry it. */

@@ -36,6 +36,10 @@ import { RedisService } from '../utils/redis.service';
 import { rolesMatch } from '../utils/user-role.util';
 import { ACTIVE_SNAPSHOT_STATUSES, billingCacheKey } from './billing.service';
 
+/** Message of the 403 raised when the presented role is not the billing's. */
+export const ROLE_MISMATCH_MESSAGE =
+  "User role does not match this customer's billing";
+
 /**
  * What the SOS service calls, server to server (see ServiceKeyMiddleware):
  * verify the customer's plan before a job, then cut exactly one token once the
@@ -107,6 +111,7 @@ export class InternalBillingService {
    * the comparison is by role family (see rolesMatch). Rows created before
    * billing recorded a role have none: those cannot be checked, so they are
    * let through rather than locking out every existing customer on deploy.
+   * Used by both verify and consume.
    */
   private assertRoleMatches(
     snapshot: Billing | undefined,
@@ -119,34 +124,38 @@ export class InternalBillingService {
     }
 
     this.logger.warn(
-      `verify role mismatch userId=${userId} billingId=${snapshot?.id ?? 'none'} presented=${userRole} stored=${storedRole}`,
+      `role mismatch userId=${userId} billingId=${snapshot?.id ?? 'none'} presented=${userRole} stored=${storedRole}`,
     );
-    throw new ForbiddenException(
-      "User role does not match this customer's billing",
-    );
+    throw new ForbiddenException(ROLE_MISMATCH_MESSAGE);
   }
 
   /**
    * Cuts exactly one token after an SOS job completed. The same requestId
    * returns the first result (alreadyProcessed) and never cuts twice. Every
    * call, whatever its outcome, is written to the admin's attempt log.
+   * callerRole is the required `userRole` body field: the customer's SSO role
+   * as SOS resolved it (400 when missing, 403 when it does not match the
+   * billing's own role).
    */
   async consumeToken(
     userId: unknown,
     requestId: unknown,
+    callerRole: unknown,
   ): Promise<TokenConsumption> {
     try {
       assertUserUuid(userId);
       assertRequestId(requestId);
+      const userRole = parseUserRole(callerRole);
 
       const consumption = await this.locks.run(
         `user:${userId.toLowerCase()}`,
-        () => this.consumeOne(userId, requestId),
+        () => this.consumeOne(userId, requestId, userRole),
       );
       await this.recordAttempt({
         requestId,
         userId,
         billingId: consumption.billingId,
+        userRole,
         result: consumption.alreadyProcessed ? 'ALREADY_PROCESSED' : 'SUCCESS',
         httpStatus: 200,
         message: consumption.alreadyProcessed
@@ -159,7 +168,7 @@ export class InternalBillingService {
       });
       return consumption;
     } catch (error) {
-      await this.recordFailedAttempt(userId, requestId, error);
+      await this.recordFailedAttempt(userId, requestId, callerRole, error);
       throw error;
     }
   }
@@ -172,10 +181,11 @@ export class InternalBillingService {
   private async consumeOne(
     userId: string,
     requestId: string,
+    userRole: string,
   ): Promise<TokenConsumption> {
     const previous = await this.tokenUsageRepository.findByRequestId(requestId);
     if (previous) {
-      return this.replay(previous, userId);
+      return this.replay(previous, userId, userRole);
     }
 
     // Checked again here, not trusted from an earlier verify: the balance or
@@ -183,18 +193,20 @@ export class InternalBillingService {
     const now = new Date();
     const snapshot = await this.currentSnapshot(userId);
     this.assertCanConsume(snapshot, now);
+    this.assertRoleMatches(snapshot, userId, userRole);
 
     const reservation = await this.tokenUsageRepository.reserve({
       requestId,
       userId,
       billingId: snapshot.id,
+      userRole,
     });
     if (!reservation) {
       // Another instance claimed this requestId between the look-up and the
       // insert.
       const winner = await this.tokenUsageRepository.findByRequestId(requestId);
       if (winner) {
-        return this.replay(winner, userId);
+        return this.replay(winner, userId, userRole);
       }
       throw new ConflictException('requestId is already being processed');
     }
@@ -219,14 +231,15 @@ export class InternalBillingService {
     );
 
     await this.evictCache(snapshot.id);
-    this.publishConsumed(snapshot, requestId, balanceAfter, now);
+    this.publishConsumed(snapshot, requestId, balanceAfter, now, userRole);
     this.logger.log(
-      `token consumed userId=${userId} billingId=${snapshot.id} requestId=${requestId} balance=${balanceAfter + 1}->${balanceAfter}`,
+      `token consumed userId=${userId} billingId=${snapshot.id} requestId=${requestId} userRole=${userRole} balance=${balanceAfter + 1}->${balanceAfter}`,
     );
 
     return {
       userId,
       billingId: snapshot.id,
+      userRole,
       requestId,
       consumed: 1,
       tokenBalance: balanceAfter,
@@ -235,7 +248,11 @@ export class InternalBillingService {
     };
   }
 
-  private replay(usage: TokenUsage, userId: string): TokenConsumption {
+  private replay(
+    usage: TokenUsage,
+    userId: string,
+    userRole: string,
+  ): TokenConsumption {
     if (usage.userId !== userId) {
       throw new ConflictException(
         'requestId was already used for another user',
@@ -248,6 +265,7 @@ export class InternalBillingService {
     return {
       userId,
       billingId: usage.billingId,
+      userRole,
       requestId: usage.requestId,
       consumed: 1,
       tokenBalance: usage.balanceAfter,
@@ -293,6 +311,7 @@ export class InternalBillingService {
     requestId: string,
     tokenBalance: number,
     consumedAt: Date,
+    userRole: string,
   ): void {
     const event: TokensConsumedEvent = {
       eventType: 'billing.tokens_consumed',
@@ -300,6 +319,7 @@ export class InternalBillingService {
       userId: billing.userId,
       subscriptionId: billing.subscriptionId,
       billingId: billing.id,
+      userRole,
       requestId,
       consumed: 1,
       tokenBalance,
@@ -325,6 +345,7 @@ export class InternalBillingService {
   private async recordFailedAttempt(
     userId: unknown,
     requestId: unknown,
+    callerRole: unknown,
     error: unknown,
   ): Promise<void> {
     const { result, httpStatus } = this.classify(error);
@@ -339,6 +360,7 @@ export class InternalBillingService {
       requestId: loggedValue(requestId),
       userId: loggedValue(userId),
       billingId: snapshot?.id,
+      userRole: loggedValue(callerRole),
       result,
       httpStatus,
       message:
@@ -361,7 +383,13 @@ export class InternalBillingService {
       return { result: 'NO_SUBSCRIPTION', httpStatus: 404 };
     }
     if (error instanceof ForbiddenException) {
-      return { result: 'EXPIRED', httpStatus: 403 };
+      return {
+        result:
+          errorMessage(error) === ROLE_MISMATCH_MESSAGE
+            ? 'ROLE_MISMATCH'
+            : 'EXPIRED',
+        httpStatus: 403,
+      };
     }
     if (error instanceof ConflictException) {
       return {

@@ -395,6 +395,10 @@ Temporary Items
 =======
 # Local
 .env
+# Any env file with real values (.env.docker, .env.local, ...); only the
+# example with empty values is committed.
+.env.*
+!.env.example
 dist
 .webpack
 .serverless/**/*.zip

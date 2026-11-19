@@ -218,6 +218,10 @@ export function parseTokenAttemptQuery(
     assertRequestId(raw.requestId);
     query.requestId = raw.requestId;
   }
+  if (raw.userRole !== undefined && raw.userRole !== '') {
+    // Same rule as the role SOS sends, so only a plain string reaches Mongo.
+    query.userRole = parseUserRole(raw.userRole);
+  }
   if (raw.result !== undefined && raw.result !== '') {
     if (!(TOKEN_ATTEMPT_RESULTS as readonly unknown[]).includes(raw.result)) {
       throw new BadRequestException(
