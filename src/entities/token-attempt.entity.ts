@@ -17,6 +17,7 @@ export const TOKEN_ATTEMPT_RESULTS = [
   'REQUEST_ID_CONFLICT',
   'INVALID_REQUEST',
   'ERROR',
+  'ROLE_MISMATCH',
 ] as const;
 
 export type TokenAttemptResult = (typeof TOKEN_ATTEMPT_RESULTS)[number];
@@ -45,6 +46,10 @@ export class TokenAttemptEntity {
   @Column({ nullable: true })
   billingId?: string;
 
+  @Index()
+  @Column({ nullable: true })
+  userRole?: string;
+
   @Column()
   result!: TokenAttemptResult;
 
@@ -71,6 +76,7 @@ export interface TokenAttempt {
   requestId?: string;
   userId?: string;
   billingId?: string;
+  userRole?: string;
   result: TokenAttemptResult;
   httpStatus: number;
   message: string;
@@ -85,6 +91,7 @@ export type NewTokenAttempt = Omit<TokenAttempt, 'id' | 'createdAt'>;
 export interface TokenAttemptQuery {
   userId?: string;
   requestId?: string;
+  userRole?: string;
   result?: TokenAttemptResult;
   from?: Date;
   to?: Date;

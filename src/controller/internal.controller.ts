@@ -40,6 +40,7 @@ const CONSUME_SCHEMA = envelope({
   properties: {
     userId: { type: 'string' },
     billingId: { type: 'string' },
+    userRole: { type: 'string', example: 'GARAGE' },
     requestId: { type: 'string', example: 'sos-job-8f2c1a' },
     consumed: { type: 'number', example: 1 },
     tokenBalance: {
@@ -115,13 +116,17 @@ export class InternalBillingController {
   @ApiBody({
     schema: {
       type: 'object',
-      required: ['userId', 'requestId'],
+      required: ['userId', 'requestId', 'userRole'],
       properties: {
         userId: { type: 'string', description: "The customer's SSO uuid" },
         requestId: {
           type: 'string',
           description:
             "SOS's own job id. Retrying with the same id never cuts twice.",
+        },
+        userRole: {
+          type: 'string',
+          description: "The customer's role from SSO (e.g. GARAGE)",
         },
       },
     },
@@ -130,15 +135,17 @@ export class InternalBillingController {
   async consume(
     @Body('userId') userId: unknown,
     @Body('requestId') requestId: unknown,
+    @Body('userRole') userRole: unknown,
   ) {
     this.logger.log(
-      `consume start userId=${logValue(userId)} requestId=${logValue(requestId)}`,
+      `consume start userId=${logValue(userId)} requestId=${logValue(requestId)} userRole=${logValue(userRole)}`,
     );
 
     try {
       const consumption = await this.internalBillingService.consumeToken(
         userId,
         requestId,
+        userRole,
       );
 
       this.logger.log(
@@ -152,7 +159,7 @@ export class InternalBillingController {
       );
     } catch (error) {
       this.logger.error(
-        `consume failed userId=${logValue(userId)} requestId=${logValue(requestId)}: ${errorMessage(error)}`,
+        `consume failed userId=${logValue(userId)} requestId=${logValue(requestId)} userRole=${logValue(userRole)}: ${errorMessage(error)}`,
         errorStack(error),
       );
 
@@ -173,6 +180,7 @@ const ATTEMPTS_SCHEMA = envelope({
           requestId: { type: 'string' },
           userId: { type: 'string' },
           billingId: { type: 'string' },
+          userRole: { type: 'string' },
           result: {
             type: 'string',
             enum: [...TOKEN_ATTEMPT_RESULTS],
@@ -211,6 +219,7 @@ export class AdminTokenAttemptController {
   })
   @ApiQuery({ name: 'userId', required: false, description: 'SSO uuid' })
   @ApiQuery({ name: 'requestId', required: false })
+  @ApiQuery({ name: 'userRole', required: false })
   @ApiQuery({
     name: 'result',
     required: false,

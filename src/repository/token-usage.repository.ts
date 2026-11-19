@@ -24,11 +24,13 @@ export class TokenUsageRepository {
     requestId: string;
     userId: string;
     billingId: string;
+    userRole?: string;
   }): Promise<TokenUsage | undefined> {
     const usage = this.tokenUsageRepository.create({
       requestId: input.requestId,
       userId: input.userId,
       billingId: input.billingId,
+      userRole: input.userRole,  
       status: 'PENDING',
     });
 
@@ -80,6 +82,7 @@ export class TokenUsageRepository {
       requestId: usage.requestId,
       userId: usage.userId,
       billingId: usage.billingId,
+      userRole: usage.userRole, 
       status: usage.status,
       balanceBefore: usage.balanceBefore,
       balanceAfter: usage.balanceAfter,

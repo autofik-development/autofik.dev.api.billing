@@ -23,11 +23,12 @@ silenceLogs();
 const USER = '11cf5fc5-20dc-44c8-a346-6dd3b323dd66';
 const OTHER = '22cf5fc5-20dc-44c8-a346-6dd3b323dd66';
 
+/** userRole is required on consume, so it rides along unless the body sets it. */
 const consume = (app: INestApplication, body: Record<string, unknown>) =>
   http(app)
     .post('/internal/billings/tokens/consume')
     .set(sosKeyHeaders())
-    .send(body);
+    .send({ userRole: 'GARAGE', ...body });
 
 const attempts = (
   app: INestApplication,
@@ -61,6 +62,7 @@ describe('token attempt log', () => {
           requestId: 'job-1',
           userId: USER,
           billingId: expect.any(String),
+          userRole: 'GARAGE',
           result: 'SUCCESS',
           httpStatus: 200,
           balanceBefore: 3,
@@ -146,6 +148,44 @@ describe('token attempt log', () => {
       });
     });
 
+    it("a role that is not the billing's: ROLE_MISMATCH, 403, nothing cut", async () => {
+      await seedSubscription(world, {
+        userId: USER,
+        userRole: 'GARAGE',
+        tokensGranted: 3,
+      });
+
+      await consume(app, {
+        userId: USER,
+        requestId: 'job-1',
+        userRole: 'USER',
+      });
+
+      expect(rows(world)[0]).toMatchObject({
+        result: 'ROLE_MISMATCH',
+        httpStatus: 403,
+        userRole: 'USER',
+        billingId: expect.any(String),
+        balanceBefore: 3,
+        balanceAfter: 3,
+      });
+    });
+
+    it('no userRole: INVALID_REQUEST, 400', async () => {
+      await seedSubscription(world, { userId: USER, tokensGranted: 3 });
+
+      await http(app)
+        .post('/internal/billings/tokens/consume')
+        .set(sosKeyHeaders())
+        .send({ userId: USER, requestId: 'job-1' });
+
+      expect(rows(world)[0]).toMatchObject({
+        result: 'INVALID_REQUEST',
+        httpStatus: 400,
+        message: 'userRole is required',
+      });
+    });
+
     it('bad input: INVALID_REQUEST, 400, the sent values kept as short strings', async () => {
       await consume(app, { userId: { $ne: null }, requestId: 'x'.repeat(300) });
 
@@ -226,12 +266,30 @@ describe('token attempt log', () => {
         requestId: 'job-2',
         userId: USER,
         billingId: expect.any(String),
+        userRole: 'GARAGE',
         result: 'SUCCESS',
         httpStatus: 200,
         message: 'Token consumed successfully',
         balanceBefore: 1,
         balanceAfter: 0,
         createdAt: expect.any(String),
+      });
+    });
+
+    it('filters by userRole', async () => {
+      await seedAttempts();
+      await consume(app, {
+        userId: USER,
+        requestId: 'job-4',
+        userRole: 'MECHANIC',
+      });
+
+      const byRole = await attempts(app, { userRole: 'MECHANIC' });
+
+      expect(byRole.body.data.total).toBe(1);
+      expect(byRole.body.data.items[0]).toMatchObject({
+        requestId: 'job-4',
+        userRole: 'MECHANIC',
       });
     });
 
@@ -295,6 +353,10 @@ describe('token attempt log', () => {
         'requestId must be 1-128 characters of A-Z a-z 0-9 _ . : -',
       ],
       [{ result: 'WON' }, 'result must be one of'],
+      [
+        { userRole: 'bad role!' },
+        'userRole must be 1-64 characters: a letter then A-Z a-z 0-9 _ -',
+      ],
       [{ from: 'yesterday' }, 'from must be a valid date'],
       [{ from: '2026-02-01', to: '2026-01-01' }, 'from must not be after to'],
       [{ page: 0 }, 'page must be an integer from 1'],
