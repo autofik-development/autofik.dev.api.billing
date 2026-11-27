@@ -310,13 +310,18 @@ describe('unpaid renewal / plan-change requests are cancelled after 5 hours', ()
   const current = () =>
     billingRows(world).find((b) => b.status === 'PAID') as Record<string, any>;
 
-  it('returns the payment deadline (created + 5h) with the request', async () => {
+  it('the 5-hour limit stays in the background: the request answer has no paymentDeadline', async () => {
     const result = await world.billingService.requestRenewal(OWNER, SUB);
 
-    expect(
-      new Date(result.payment.paymentDeadline as string).getTime() -
-        new Date(result.billing.createdAt).getTime(),
-    ).toBe(5 * HOUR_MS);
+    expect(result.payment).not.toHaveProperty('paymentDeadline');
+  });
+
+  it('an unpaid request just under 5h old is left alone', async () => {
+    const id = await renewalMade(4.9);
+
+    await runJob(world);
+
+    expect(row(id).status).toBe('PENDING');
   });
 
   it('an unpaid request older than 5h is CANCELLED; the current plan and tokens are untouched', async () => {

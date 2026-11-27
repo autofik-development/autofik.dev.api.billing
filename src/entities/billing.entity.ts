@@ -150,8 +150,6 @@ export interface BillingBreakdown {
 export interface BillingRequestPayment {
   qrImage?: string;
   deepLink?: string;
-  /** Upload the receipt before this, or the request is cancelled. */
-  paymentDeadline?: string;
 }
 
 export interface BillingRequestResult {

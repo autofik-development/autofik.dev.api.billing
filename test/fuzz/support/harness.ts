@@ -28,6 +28,10 @@ import { OneSignalService } from '../../../src/utils/one-signal.service';
 import { RabbitMQService } from '../../../src/utils/rabbitmq.service';
 import { RedisService } from '../../../src/utils/redis.service';
 import { S3Service } from '../../../src/utils/s3.service';
+import type {
+  PaymentNotice,
+  TelegramService,
+} from '../../../src/service/telegram.service';
 import { FUZZ_SERVICE_CODE, FUZZ_SOS_KEY } from './env';
 import {
   FakePlanService,
@@ -80,6 +84,8 @@ export interface World {
   rabbit: FakeRabbit;
   oneSignal: FakeOneSignal;
   s3: FakeS3;
+  /** What would have been posted to the admins' Telegram group. */
+  telegramNotices: PaymentNotice[];
   planApi: FakePlanService;
   planService: PlanService;
   paymentService: PaymentService;
@@ -111,10 +117,18 @@ export function createWorld(options: { yields?: number[] } = {}): World {
   planApi.install();
 
   const planService = new PlanService(redis as unknown as RedisService);
+  const telegramNotices: PaymentNotice[] = [];
+  const telegram = {
+    notifyPayment: (notice: PaymentNotice) => {
+      telegramNotices.push(notice);
+      return Promise.resolve();
+    },
+  };
   const paymentService = new PaymentService(
     paymentRepo,
     billingRepo,
     s3 as unknown as S3Service,
+    telegram as unknown as TelegramService,
   );
   const billingService = new BillingService(
     billingRepo,
@@ -151,6 +165,7 @@ export function createWorld(options: { yields?: number[] } = {}): World {
     rabbit,
     oneSignal,
     s3,
+    telegramNotices,
     planApi,
     planService,
     paymentService,

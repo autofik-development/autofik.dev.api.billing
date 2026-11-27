@@ -9,12 +9,14 @@ import { BillingRepository } from '../../src/repository/billing.repository';
 import { PaymentRepository } from '../../src/repository/payment.repository';
 import { S3Service, UploadableFile } from '../../src/utils/s3.service';
 import { PaymentService } from '../../src/service/payment.service';
+import { TelegramService } from '../../src/service/telegram.service';
 
 describe('PaymentService', () => {
   let service: PaymentService;
   let paymentRepository: jest.Mocked<PaymentRepository>;
   let billingRepository: jest.Mocked<BillingRepository>;
   let s3Service: jest.Mocked<S3Service>;
+  let telegram: jest.Mocked<TelegramService>;
 
   const validBillingId = '507f1f77bcf86cd799439011';
 
@@ -48,10 +50,15 @@ describe('PaymentService', () => {
       uploadPaymentReceipt: jest.fn(),
     } as unknown as jest.Mocked<S3Service>;
 
+    telegram = {
+      notifyPayment: jest.fn().mockResolvedValue(undefined),
+    } as unknown as jest.Mocked<TelegramService>;
+
     service = new PaymentService(
       paymentRepository,
       billingRepository,
       s3Service,
+      telegram,
     );
   });
 
@@ -219,6 +226,91 @@ describe('PaymentService', () => {
         }),
       );
       expect(result.payment).toBe(createdPayment);
+    });
+
+    it('tells the admins on Telegram with the receipt photo and the request details', async () => {
+      billingRepository.findById.mockResolvedValue({
+        ...pendingBilling,
+        tokenCredit: 300,
+      });
+      s3Service.uploadPaymentReceipt.mockResolvedValue({
+        receiptKey: 'billing-receipts/2026-08-14/abc.png',
+        receiptUrl: 'https://bucket.example/billing-receipts/2026-08-14/abc.png',
+      });
+      paymentRepository.createPayment.mockResolvedValue({
+        id: 'payment-1',
+        billingId: validBillingId,
+        userId: 'user-1',
+        amount: 20,
+        currency: 'USD',
+        status: 'PENDING',
+        createdAt: new Date().toISOString(),
+      });
+      const file: UploadableFile = {
+        originalname: 'anything.jpg',
+        mimetype: 'image/jpeg',
+        buffer: Buffer.from('89504e470d0a1a0a', 'hex'),
+        size: 8,
+      };
+
+      await service.submitPayment('user-1', { billingId: validBillingId }, file);
+
+      expect(telegram.notifyPayment).toHaveBeenCalledWith({
+        billingId: validBillingId,
+        billingState: 'RENEWAL',
+        subscriptionId: 'sub-1',
+        userId: 'user-1',
+        paymentId: 'payment-1',
+        amount: 20,
+        currency: 'USD',
+        planName: 'Standard',
+        tokens: 300,
+        transactionHash: undefined,
+        // The type the bytes are, not the type the client claimed.
+        receipt: {
+          buffer: file.buffer,
+          mimetype: 'image/png',
+          filename: 'receipt.png',
+        },
+      });
+    });
+
+    it('answers the user even when Telegram fails', async () => {
+      billingRepository.findById.mockResolvedValue(pendingBilling);
+      const createdPayment: PaymentTransaction = {
+        id: 'payment-1',
+        billingId: validBillingId,
+        userId: 'user-1',
+        amount: 20,
+        currency: 'USD',
+        status: 'PENDING',
+        transactionHash: '0xabc',
+        createdAt: new Date().toISOString(),
+      };
+      paymentRepository.createPayment.mockResolvedValue(createdPayment);
+      telegram.notifyPayment.mockRejectedValue(new Error('telegram down'));
+
+      const result = await service.submitPayment('user-1', {
+        billingId: validBillingId,
+        transactionHash: '0xabc',
+      });
+
+      expect(result.payment).toBe(createdPayment);
+    });
+
+    it('does not tell Telegram when the payment is refused', async () => {
+      billingRepository.findById.mockResolvedValue({
+        ...pendingBilling,
+        status: 'PAID',
+      });
+
+      await expect(
+        service.submitPayment('user-1', {
+          billingId: validBillingId,
+          transactionHash: '0xabc',
+        }),
+      ).rejects.toThrow(BadRequestException);
+      expect(telegram.notifyPayment).not.toHaveBeenCalled();
     });
   });
 

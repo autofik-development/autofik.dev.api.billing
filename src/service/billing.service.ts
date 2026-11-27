@@ -439,13 +439,11 @@ export class BillingService implements OnModuleInit, OnModuleDestroy {
         newPlanTokens,
         projectedTotalTokens: carryOverTokens + newPlanTokens,
       },
+      // The 5-hour payment limit is enforced in the background
+      // (cancelUnpaidRequests); it is not part of the answer.
       payment: {
         qrImage: plan.qrImage,
         deepLink: plan.deepLink,
-        // After this the unpaid request is cancelled (cancelUnpaidRequests).
-        paymentDeadline: new Date(
-          new Date(billing.createdAt).getTime() + REQUEST_PAYMENT_TIMEOUT_MS,
-        ).toISOString(),
       },
     };
   }
