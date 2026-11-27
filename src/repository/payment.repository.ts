@@ -1,5 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
+import { randomUUID } from 'crypto';
 import { ObjectId } from 'mongodb';
 import { MongoRepository } from 'typeorm';
 import {
@@ -34,7 +35,9 @@ export class PaymentRepository {
       userId: input.userId,
       amount: input.amount,
       currency: input.currency,
-      transactionHash: input.transactionHash,
+      // The hash the user sent, else one generated here - as subscription
+      // does - until the bank (Bakong) gives the real one.
+      transactionHash: input.transactionHash ?? randomUUID(),
       receiptUrl: input.receiptUrl,
       receiptKey: input.receiptKey,
       status: input.status,

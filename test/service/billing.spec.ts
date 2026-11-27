@@ -272,8 +272,6 @@ describe('BillingService', () => {
       expect(result.payment).toEqual({
         qrImage: 'https://cdn.example/khqr.jpg',
         deepLink: 'https://bank.example/pay?key=khqr',
-        // Receipt must be uploaded before this (created + 5h by default).
-        paymentDeadline: expect.any(String),
       });
     });
 

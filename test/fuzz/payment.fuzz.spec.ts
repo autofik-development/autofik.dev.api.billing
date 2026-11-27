@@ -576,3 +576,119 @@ describe('fuzz: admin approve / reject', () => {
     );
   });
 });
+
+describe('payment evidence: the admins are told on Telegram', () => {
+  let world: World;
+  let app: INestApplication;
+
+  beforeEach(async () => {
+    world = createWorld();
+    app = await createHttpApp(world);
+  });
+
+  afterEach(async () => {
+    await app.close();
+    world.dispose();
+  });
+
+  it('posts the receipt and the renewal details once the payment is saved', async () => {
+    const billingId = await pendingRenewal(world);
+
+    const res = await http(app)
+      .post(`/billings/${billingId}/payment`)
+      .set(ownerHeaders())
+      .attach('receipt', receiptBytes('png'), {
+        filename: 'r.png',
+        contentType: 'image/png',
+      });
+
+    expect(res.status).toBe(201);
+    expect(world.telegramNotices).toHaveLength(1);
+    expect(world.telegramNotices[0]).toMatchObject({
+      billingId,
+      billingState: 'RENEWAL',
+      subscriptionId: 'sub-1',
+      userId: OWNER,
+      paymentId: paymentRows(world).at(-1)?.id?.toString(),
+      receipt: { mimetype: 'image/png', filename: 'receipt.png' },
+    });
+  });
+
+  it('posts nothing when the payment is refused', async () => {
+    const billingId = await pendingRenewal(world);
+
+    const res = await http(app)
+      .post(`/billings/${billingId}/payment`)
+      .set(strangerHeaders())
+      .field('transactionHash', 'ABA-1');
+
+    expect(res.status).toBe(403);
+    expect(world.telegramNotices).toHaveLength(0);
+  });
+});
+
+describe('payment evidence: transactionHash works as in subscription', () => {
+  let world: World;
+  let app: INestApplication;
+
+  beforeEach(async () => {
+    world = createWorld();
+    app = await createHttpApp(world);
+  });
+
+  afterEach(async () => {
+    await app.close();
+    world.dispose();
+  });
+
+  const send = (billingId: string, hash?: string) => {
+    const req = http(app)
+      .post(`/billings/${billingId}/payment`)
+      .set(ownerHeaders());
+    if (hash !== undefined) req.field('transactionHash', hash);
+    return req.attach('receipt', receiptBytes('png'), {
+      filename: 'r.png',
+      contentType: 'image/png',
+    });
+  };
+
+  it('keeps the hash the user sent together with the photo', async () => {
+    const billingId = await pendingRenewal(world);
+
+    const res = await send(billingId, 'ABA-0002');
+
+    expect(res.status).toBe(201);
+    expect(res.body.data.payment.transactionHash).toBe('ABA-0002');
+    expect(paymentRows(world).at(-1)).toMatchObject({
+      transactionHash: 'ABA-0002',
+      receiptUrl: expect.stringMatching(/^https:\/\/receipts\.fuzz\.invalid\//),
+    });
+    expect(world.telegramNotices[0].transactionHash).toBe('ABA-0002');
+  });
+
+  it('generates one when the user sends none, the same value everywhere', async () => {
+    const billingId = await pendingRenewal(world);
+
+    const res = await send(billingId);
+
+    const hash = res.body.data.payment.transactionHash as string;
+    expect(res.status).toBe(201);
+    expect(hash).toMatch(
+      /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/,
+    );
+    expect(paymentRows(world).at(-1).transactionHash).toBe(hash);
+    expect(world.telegramNotices[0].transactionHash).toBe(hash);
+  });
+
+  it('a generated hash is not proof of payment: no photo and no hash is still 400', async () => {
+    const billingId = await pendingRenewal(world);
+
+    const res = await http(app)
+      .post(`/billings/${billingId}/payment`)
+      .set(ownerHeaders())
+      .send({});
+
+    expect(res.status).toBe(400);
+    expect(paymentRows(world)).toHaveLength(0);
+  });
+});

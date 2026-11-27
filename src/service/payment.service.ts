@@ -14,6 +14,7 @@ import {
   validateReceipt,
 } from '../utils/receipt-validation.util';
 import { S3Service, UploadableFile } from '../utils/s3.service';
+import { TelegramService } from './telegram.service';
 
 export interface PaymentSubmission {
   billing: Billing;
@@ -26,6 +27,7 @@ export class PaymentService {
     private readonly paymentRepository: PaymentRepository,
     private readonly billingRepository: BillingRepository,
     private readonly s3Service: S3Service,
+    private readonly telegram: TelegramService,
   ) {}
 
   async submitPayment(
@@ -58,9 +60,15 @@ export class PaymentService {
 
     // Content is checked before anything is uploaded; the file is then stored
     // under the type and extension detected from its bytes, not the client's claim.
-    const uploadedReceipt = receipt
-      ? await this.uploadValidatedReceipt(receipt)
-      : undefined;
+    const validatedReceipt = receipt ? validateReceipt(receipt) : undefined;
+    const uploadedReceipt =
+      receipt && validatedReceipt
+        ? await this.s3Service.uploadPaymentReceipt({
+            ...receipt,
+            originalname: `receipt.${validatedReceipt.extension}`,
+            mimetype: validatedReceipt.mimetype,
+          })
+        : undefined;
 
     const receiptUrl = uploadedReceipt?.receiptUrl ?? input.receiptUrl;
     const receiptKey = uploadedReceipt?.receiptKey ?? input.receiptKey;
@@ -71,8 +79,8 @@ export class PaymentService {
       );
     }
 
-    const transactionHash =
-      receiptUrl || receiptKey ? undefined : input.transactionHash;
+    // Kept with or without a photo, as subscription does.
+    const transactionHash = input.transactionHash;
 
     const payment = await this.paymentRepository.createPayment({
       billingId: billing.id,
@@ -87,17 +95,32 @@ export class PaymentService {
       status: 'PENDING',
     });
 
+    // Tell the admins on Telegram, as subscription does for a first payment.
+    // Not awaited: Telegram never delays or fails the user's answer.
+    void this.telegram
+      .notifyPayment({
+        billingId: billing.id,
+        billingState: billing.billingState,
+        subscriptionId: billing.subscriptionId,
+        userId: billing.userId,
+        paymentId: payment.id,
+        amount: payment.amount,
+        currency: payment.currency,
+        planName: billing.tier,
+        tokens: billing.tokenCredit,
+        transactionHash: payment.transactionHash,
+        receipt:
+          receipt && validatedReceipt
+            ? {
+                buffer: receipt.buffer,
+                mimetype: validatedReceipt.mimetype,
+                filename: `receipt.${validatedReceipt.extension}`,
+              }
+            : undefined,
+      })
+      .catch(() => undefined);
+
     return { billing, payment };
-  }
-
-  private async uploadValidatedReceipt(receipt: UploadableFile) {
-    const { mimetype, extension } = validateReceipt(receipt);
-
-    return this.s3Service.uploadPaymentReceipt({
-      ...receipt,
-      originalname: `receipt.${extension}`,
-      mimetype,
-    });
   }
 
   async findLatestForBilling(

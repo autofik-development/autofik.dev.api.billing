@@ -109,12 +109,6 @@ const BILLING_REQUEST_RESULT_SCHEMA = envelope({
       properties: {
         qrImage: { type: 'string', format: 'uri' },
         deepLink: { type: 'string', format: 'uri' },
-        paymentDeadline: {
-          type: 'string',
-          format: 'date-time',
-          description:
-            'Upload the receipt before this, or the request is cancelled (BILLING_REQUEST_PAYMENT_TIMEOUT_HOURS, default 5)',
-        },
       },
     },
   },

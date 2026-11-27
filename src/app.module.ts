@@ -35,6 +35,7 @@ import {
   InternalBillingService,
   PlanService,
   PaymentService,
+  TelegramService,
 } from './service';
 import { RabbitMQModule } from './utils/rabbitmq.module';
 import { RedisModule } from './utils/redis.module';
@@ -74,6 +75,7 @@ import { S3Service } from './utils/s3.service';
     TokenUsageRepository,
     TokenAttemptRepository,
     InternalBillingService,
+    TelegramService,
   ],
 })
 export class AppModule implements NestModule {
