@@ -359,7 +359,7 @@ describe('fuzz: billing requests when the plan lookup misbehaves', () => {
             if (succeeded) {
               // Only acceptable if what got persisted is itself well-formed.
               const request = billingRows(world).find(
-                (r) => r.status === 'PENDING',
+                (r) => r.status === 'DRAFT',
               );
               if (
                 !request ||

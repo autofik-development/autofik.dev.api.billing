@@ -119,6 +119,11 @@ const pendingRow = (world: World) =>
     (r) => r.subscriptionId === SUB && r.status === 'PENDING' && r.billingState,
   );
 
+const draftRow = (world: World) =>
+  billingRows(world).find(
+    (r) => r.subscriptionId === SUB && r.status === 'DRAFT' && r.billingState,
+  );
+
 const latestRow = (world: World) =>
   [...billingRows(world)].sort(
     (a, b) => b.createdAt.getTime() - a.createdAt.getTime(),
@@ -151,6 +156,7 @@ async function applyOperation(
   const before = freeze(world);
   const snapshot = snapshotOf(world);
   const pending = pendingRow(world);
+  const draftId = draftRow(world)?.id.toHexString();
   const actor = (a: 'owner' | 'stranger') => (a === 'owner' ? OWNER : STRANGER);
   const describe = `${JSON.stringify(op)} -> `;
   const expectUnchanged = (outcome: Outcome) => {
@@ -194,9 +200,11 @@ async function applyOperation(
             outcome,
           );
         const result = outcome.value;
-        const row = pendingRow(world);
-        if (!row || row.billingState !== 'RENEWAL' || row.status !== 'PENDING')
-          fail('renewal must leave one PENDING RENEWAL row');
+        const row = draftRow(world);
+        if (draftId && row?.id.toHexString() !== draftId)
+          fail('selecting a plan must reuse the open draft');
+        if (!row || row.billingState !== 'RENEWAL' || row.status !== 'DRAFT')
+          fail('renewal must leave one DRAFT RENEWAL row');
         if (row.tokenBalance !== undefined && row.tokenBalance !== null)
           fail('a pending request must not carry a token balance');
         const carry = snapshot.tokenBalance ?? 0;
@@ -253,14 +261,16 @@ async function applyOperation(
       } else {
         if (!outcome.ok)
           fail('plan change to an available plan must succeed', outcome);
-        const row = pendingRow(world);
+        const row = draftRow(world);
+        if (draftId && row?.id.toHexString() !== draftId)
+          fail('selecting a plan must reuse the open draft');
         if (
           !row ||
           row.billingState !== 'PLAN_CHANGE' ||
           row.planId !== planIdFor(op.plan)
         )
           fail(
-            'plan change must leave one PENDING PLAN_CHANGE row for the target plan',
+            'plan change must leave one DRAFT PLAN_CHANGE row for the target plan',
           );
         const result = outcome.value;
         const carry = snapshot.tokenBalance ?? 0;
@@ -278,6 +288,9 @@ async function applyOperation(
           : (pending ?? latestRow(world));
       if (!target) return;
       const paymentsBefore = paymentRows(world).length;
+      const eligible =
+        (target.status === 'DRAFT' || target.status === 'PENDING') &&
+        Boolean(target.billingState);
       const outcome = await attempt(() =>
         world.paymentService.submitPayment(
           actor(op.actor),
@@ -297,8 +310,6 @@ async function applyOperation(
       );
       log.push(`${describe}${outcome.ok ? 'ok' : outcome.status}`);
       expectUnchanged(outcome);
-      const eligible =
-        target.status === 'PENDING' && Boolean(target.billingState);
       if (target.userId !== actor(op.actor)) {
         if (outcome.ok || outcome.status !== 403)
           fail("payment for another user's billing => 403", outcome);
@@ -316,6 +327,8 @@ async function applyOperation(
           );
       }
       const delta = paymentRows(world).length - paymentsBefore;
+      if (outcome.ok && outcome.value.billing.status !== 'PENDING')
+        fail('payment evidence must move the request to PENDING');
       if (outcome.ok ? delta !== 1 : delta !== 0)
         fail(`payment rows changed by ${delta}`);
       return;
@@ -478,7 +491,7 @@ async function applyOperation(
         if (was !== row.status) {
           // An unpaid renewal / plan-change request older than 5 hours is
           // cancelled by the same job (it then no longer blocks a new one).
-          if (was === 'PENDING' && row.status === 'CANCELLED') {
+          if ((was === 'DRAFT' || was === 'PENDING') && row.status === 'CANCELLED') {
             const unpaid = !paymentRows(world).some(
               (p) => String(p.billingId) === row.id.toHexString(),
             );

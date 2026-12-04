@@ -40,7 +40,7 @@ interface RowSpec {
 const rowSpecsArb = fc.array(
   fc.record({
     subscription: fc.integer({ min: 0, max: 2 }),
-    status: billingStatusArb as fc.Arbitrary<string>,
+    status: billingStatusArb.filter((status) => status !== 'DRAFT') as fc.Arbitrary<string>,
     offset: offsetArb,
   }),
   { minLength: 1, maxLength: 8 },
@@ -303,6 +303,7 @@ describe('unpaid renewal / plan-change requests are cancelled after 5 hours', ()
       unknown
     >;
     doc.createdAt = new Date(NOW - hoursAgo * HOUR_MS);
+    doc.updatedAt = doc.createdAt;
     return billing.id;
   }
   const row = (id: string) =>
@@ -321,7 +322,7 @@ describe('unpaid renewal / plan-change requests are cancelled after 5 hours', ()
 
     await runJob(world);
 
-    expect(row(id).status).toBe('PENDING');
+    expect(row(id).status).toBe('DRAFT');
   });
 
   it('an unpaid request older than 5h is CANCELLED; the current plan and tokens are untouched', async () => {
@@ -351,15 +352,15 @@ describe('unpaid renewal / plan-change requests are cancelled after 5 hours', ()
 
     await expect(
       world.billingService.requestPlanChange(OWNER, 'GARAGE', SUB, 'plan-b'),
-    ).resolves.toMatchObject({ billing: { status: 'PENDING' } });
+    ).resolves.toMatchObject({ billing: { status: 'DRAFT' } });
   });
 
-  it('an unpaid request younger than 5h stays PENDING', async () => {
+  it('an unpaid request younger than 5h stays DRAFT', async () => {
     const id = await renewalMade(4);
 
     await runJob(world);
 
-    expect(row(id).status).toBe('PENDING');
+    expect(row(id).status).toBe('DRAFT');
   });
 
   it('a request with a receipt uploaded stays PENDING for the admin, however old', async () => {

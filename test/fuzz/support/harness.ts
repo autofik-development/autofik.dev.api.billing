@@ -55,6 +55,7 @@ export const sosKeyHeaders = (): Record<string, string> => ({
 });
 
 export const BILLING_STATUSES = [
+  'DRAFT',
   'PENDING',
   'PAID',
   'FAILED',
@@ -514,7 +515,7 @@ export function dataViolations(world: World): string[] {
         `${label}: rejectionReason set while status is ${row.status}`,
       );
     }
-    if (row.status === 'PENDING' && row.billingState && row.subscriptionId) {
+    if ((row.status === 'DRAFT' || row.status === 'PENDING') && row.billingState && row.subscriptionId) {
       pendingBySubscription.set(
         row.subscriptionId,
         (pendingBySubscription.get(row.subscriptionId) ?? 0) + 1,
@@ -525,7 +526,7 @@ export function dataViolations(world: World): string[] {
   for (const [subscriptionId, count] of pendingBySubscription) {
     if (count > 1) {
       violations.push(
-        `subscription ${subscriptionId}: ${count} simultaneous PENDING requests`,
+        `subscription ${subscriptionId}: ${count} simultaneous open requests`,
       );
     }
   }

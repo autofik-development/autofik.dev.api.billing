@@ -353,7 +353,7 @@ describe('receipt upload over HTTP (what the phone actually does)', () => {
       expect(
         billingRows(world).find((r) => r.id.toHexString() === billingId)
           ?.status,
-      ).toBe('PENDING');
+      ).toBe('DRAFT');
     },
   );
 

@@ -128,7 +128,7 @@ describe('regression: POST /billings input validation', () => {
         expect(res.status).toBe(400);
         expect(
           billingRows(w).find((r) => r.id.toHexString() === id).status,
-        ).toBe('PENDING');
+        ).toBe('DRAFT');
       } finally {
         await a.close();
         w.dispose();
@@ -431,7 +431,7 @@ describe('regression: concurrency', () => {
   });
 
   // Before: two pending requests for one subscription.
-  it('double-tapped renew creates one pending request', async () => {
+  it('double-tapped renew reuses one draft', async () => {
     const world = createWorld({ yields: [0] });
     try {
       world.planApi.respondWithPlans([PLAN_A]);
@@ -445,9 +445,9 @@ describe('regression: concurrency', () => {
           statusOf(world.billingService.requestRenewal(OWNER, SUB)),
         ),
       );
-      expect(results.sort()).toEqual([400, 'ok']);
+      expect(results.sort()).toEqual(['ok', 'ok']);
       expect(
-        billingRows(world).filter((r) => r.status === 'PENDING'),
+        billingRows(world).filter((r) => r.status === 'DRAFT'),
       ).toHaveLength(1);
     } finally {
       world.dispose();
@@ -603,8 +603,8 @@ describe('regression: change plan input', () => {
       .post(`/billings/subscriptions/${SUB}/change-plan`)
       .set(gatewayHeaders(validGatewayUser(OWNER)))
       .send(body);
-  const pendingRequests = () =>
-    billingRows(world).filter((row) => row.status === 'PENDING');
+  const draftRequests = () =>
+    billingRows(world).filter((row) => row.status === 'DRAFT');
 
   // Before: 500 - planId.trim is not a function.
   it.each([[123], [{ $ne: null }], [null], [['plan-b']], [''], ['  ']])(
@@ -614,7 +614,7 @@ describe('regression: change plan input', () => {
 
       expect(res.status).toBe(400);
       expect(res.body.message).toBe('planId must be a non-empty string');
-      expect(pendingRequests()).toHaveLength(0);
+      expect(draftRequests()).toHaveLength(0);
     },
   );
 
@@ -627,7 +627,7 @@ describe('regression: change plan input', () => {
 
       expect(res.status).toBe(400);
       expect(res.body.message).toBe('Subscription is already on this plan');
-      expect(pendingRequests()).toHaveLength(0);
+      expect(draftRequests()).toHaveLength(0);
     },
   );
 
@@ -635,6 +635,6 @@ describe('regression: change plan input', () => {
     const res = await changePlan({ planId: 'plan-b' });
 
     expect(res.status).toBe(201);
-    expect(pendingRequests()).toHaveLength(1);
+    expect(draftRequests()).toHaveLength(1);
   });
 });

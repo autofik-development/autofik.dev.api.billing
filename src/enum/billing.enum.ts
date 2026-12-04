@@ -1,4 +1,5 @@
 export type BillingStatus =
+  | 'DRAFT'
   | 'PENDING'
   | 'PAID'
   | 'FAILED'
@@ -24,6 +25,7 @@ export type PaymentStatus = 'PENDING' | 'SUCCESS' | 'FAILED';
 
 export type UserRole = string;
 
+// Drafts are created through the checkout endpoints.
 export const BILLING_STATUSES: readonly BillingStatus[] = [
   'PENDING',
   'PAID',

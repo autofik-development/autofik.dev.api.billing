@@ -333,19 +333,48 @@ describe('fuzz: HTTP response contract across every route', () => {
       .send({});
     assertEnvelope(renew, 'renew');
     expect(renew.status).toBe(201);
-    expect(renew.body.data.billing.status).toBe('PENDING');
+    expect(renew.body.data.billing.status).toBe('DRAFT');
     expect(renew.body.data.breakdown.projectedTotalTokens).toBe(
       renew.body.data.breakdown.carryOverTokens +
         renew.body.data.breakdown.newPlanTokens,
     );
 
     const billingId = renew.body.data.billing.id as string;
+    const change = await http(app)
+      .post('/billings/subscriptions/sub-1/change-plan')
+      .set(ownerHeaders())
+      .send({ planId: 'plan-b' });
+    expect(change.status).toBe(201);
+    expect(change.body.data.billing).toMatchObject({
+      id: billingId,
+      status: 'DRAFT',
+      billingState: 'PLAN_CHANGE',
+      planId: 'plan-b',
+    });
+
+    const renewAgain = await http(app)
+      .post('/billings/subscriptions/sub-1/renew')
+      .set(ownerHeaders())
+      .send({});
+    expect(renewAgain.status).toBe(201);
+    expect(renewAgain.body.data.billing).toMatchObject({
+      id: billingId,
+      status: 'DRAFT',
+      billingState: 'RENEWAL',
+    });
     const pay = await http(app)
       .post(`/billings/${billingId}/payment`)
       .set(ownerHeaders())
       .field('transactionHash', '0xabc');
     assertEnvelope(pay, 'payment');
     expect(pay.status).toBe(201);
+    expect(pay.body.data.billing.status).toBe('PENDING');
+
+    const blocked = await http(app)
+      .post('/billings/subscriptions/sub-1/change-plan')
+      .set(ownerHeaders())
+      .send({ planId: 'plan-b' });
+    expect(blocked.status).toBe(400);
 
     const approve = await http(app)
       .post(`/admin/billings/${billingId}/approve`)

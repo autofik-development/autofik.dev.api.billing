@@ -54,7 +54,7 @@ export class BillingPaymentController {
   @ApiConsumes('multipart/form-data')
   @ApiOperation({
     summary:
-      'Submit payment evidence for a pending renewal/plan-change request. A receipt must be a JPEG, PNG, WebP, HEIC/HEIF photo or a PDF, up to 15 MB.',
+      'Submit payment evidence for a draft renewal/plan-change request. A receipt must be a JPEG, PNG, WebP, HEIC/HEIF photo or a PDF, up to 15 MB.',
   })
   @ApiParam({ name: 'billingId' })
   @ApiHeader(AUTHORIZATION_HEADER)

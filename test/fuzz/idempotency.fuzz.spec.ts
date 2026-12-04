@@ -230,9 +230,9 @@ describe('fuzz: concurrent operations', () => {
     );
   });
 
-  it('N concurrent renew requests leave exactly one pending request', async () => {
+  it('concurrent checkout requests reuse one draft', async () => {
     await assertProperty(
-      'concurrency: only one pending request per subscription',
+      'concurrency: only one draft per subscription',
       fc.asyncProperty(
         copiesArb,
         yieldScheduleArb,
@@ -250,18 +250,24 @@ describe('fuzz: concurrent operations', () => {
                     'plan-b',
                   ),
             );
-            const pending = billingRows(world).filter(
-              (r) => r.status === 'PENDING' && r.billingState,
+            const drafts = billingRows(world).filter(
+              (r) => r.status === 'DRAFT' && r.billingState,
             );
-            if (pending.length !== 1 || fulfilled.length !== 1) {
+            if (
+              drafts.length !== 1 ||
+              fulfilled.length !== copies ||
+              fulfilled.some(
+                ({ value }) => value.billing.id !== drafts[0].id.toHexString(),
+              )
+            ) {
               throw new Error(
-                `${copies} concurrent ${kind} requests produced ${pending.length} pending rows (${fulfilled.length} succeeded)`,
+                `${copies} concurrent ${kind} requests produced ${drafts.length} draft rows (${fulfilled.length} succeeded)`,
               );
             }
             const events = world.rabbit.published.filter((e) =>
               /requested$/.test(e.routingKey),
             );
-            if (events.length !== 1)
+            if (events.length !== copies)
               throw new Error(`${events.length} request events published`);
           } finally {
             world.dispose();
