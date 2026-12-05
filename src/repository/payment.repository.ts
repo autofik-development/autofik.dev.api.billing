@@ -8,6 +8,7 @@ import {
   PaymentTransactionEntity,
 } from '../entities/payment.entity';
 import { PaymentStatus } from '../enum';
+import { toUtcDate, toUtcMidnight } from '../utils/response.util';
 
 export interface CreatePaymentRecordInput {
   billingId: string;
@@ -41,7 +42,7 @@ export class PaymentRepository {
       receiptUrl: input.receiptUrl,
       receiptKey: input.receiptKey,
       status: input.status,
-      paidAt: input.status === 'SUCCESS' ? new Date() : undefined,
+      paidAt: input.status === 'SUCCESS' ? toUtcMidnight(new Date()) : undefined,
     });
 
     const saved = await this.paymentRepository.save(payment);
@@ -75,7 +76,10 @@ export class PaymentRepository {
       return undefined;
     }
 
-    const updated = this.paymentRepository.merge(payment, { status, paidAt });
+    const updated = this.paymentRepository.merge(payment, {
+      status,
+      paidAt: toUtcMidnight(paidAt),
+    });
     const saved = await this.paymentRepository.save(updated);
     return this.toPayment(saved);
   }
@@ -91,7 +95,7 @@ export class PaymentRepository {
       receiptUrl: payment.receiptUrl,
       receiptKey: payment.receiptKey,
       status: payment.status,
-      paidAt: this.toOptionalISOString(payment.paidAt),
+      paidAt: toUtcDate(payment.paidAt),
       createdAt: payment.createdAt.toISOString(),
     };
   }
@@ -102,9 +106,5 @@ export class PaymentRepository {
 
   private byObjectId(id: string): Partial<PaymentTransactionEntity> {
     return { _id: this.toObjectId(id) } as unknown as Partial<PaymentTransactionEntity>;
-  }
-
-  private toOptionalISOString(value: Date | undefined): string | undefined {
-    return value ? value.toISOString() : undefined;
   }
 }

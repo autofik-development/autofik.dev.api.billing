@@ -439,6 +439,15 @@ describe('fuzz: admin approve / reject', () => {
             .post(`/admin/billings/${id}/approve`)
             .send(body);
           assertEnvelope(res, 'approve');
+          if (res.status === 201) {
+            const billing = billingRows(w).find((row) => row.id.toHexString() === id);
+            const payment = paymentRows(w).at(-1);
+            expect(billing?.paidAt).toEqual(new Date(res.body.data.paidAt));
+            expect(billing?.dueAt).toBeInstanceOf(Date);
+            expect((billing?.dueAt as Date).getUTCHours()).toBe(0);
+            expect(payment?.paidAt).toEqual(new Date(res.body.data.paidAt));
+            expect(res.body.data.paidAt).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+          }
           assertNoServerError(
             res,
             `approve adminId=${JSON.stringify(adminId)?.slice(0, 60)}`,

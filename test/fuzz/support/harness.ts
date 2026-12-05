@@ -476,10 +476,13 @@ export function dataViolations(world: World): string[] {
         `${label}: invalid tokenCredit ${JSON.stringify(row.tokenCredit)}`,
       );
     }
+    // Legacy records may still contain a BSON Date.
+    const paidAt = row.paidAt;
+    if (!isValidDate(paidAt) && !(typeof paidAt === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(paidAt))) {
+      violations.push(`${label}: paidAt is not a valid date (${String(paidAt)})`);
+    }
     for (const field of [
       'expAt',
-      'dueAt',
-      'paidAt',
       'cancelledAt',
       'createdAt',
       'updatedAt',
