@@ -35,3 +35,5 @@ export class KeyedMutex {
     }
   }
 }
+
+export const billingLocks = new KeyedMutex();

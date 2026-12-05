@@ -315,7 +315,7 @@ describe('fuzz: payment evidence (POST /billings/:billingId/payment)', () => {
 
   it('refuses evidence for billings that are not pending requests, before touching S3', async () => {
     await assertProperty(
-      'payment: only PENDING requests accept evidence',
+      'payment: only DRAFT and legacy PENDING requests accept evidence',
       fc.asyncProperty(
         fc.constantFrom('PAID', 'FAILED', 'CANCELLED', 'REFUNDED', 'EXPIRED'),
         async (status) => {
@@ -360,7 +360,7 @@ describe('fuzz: payment evidence (POST /billings/:billingId/payment)', () => {
     expect(paymentRows(world)).toHaveLength(0);
     expect(
       billingRows(world).find((r) => r.id.toHexString() === billingId)?.status,
-    ).toBe('PENDING');
+    ).toBe('DRAFT');
   });
 });
 
@@ -439,6 +439,15 @@ describe('fuzz: admin approve / reject', () => {
             .post(`/admin/billings/${id}/approve`)
             .send(body);
           assertEnvelope(res, 'approve');
+          if (res.status === 201) {
+            const billing = billingRows(w).find((row) => row.id.toHexString() === id);
+            const payment = paymentRows(w).at(-1);
+            expect(billing?.paidAt).toEqual(new Date(res.body.data.paidAt.replace(' ', 'T') + 'Z'));
+            expect(billing?.dueAt).toBeInstanceOf(Date);
+            expect((billing?.dueAt as Date).getUTCHours()).toBe(0);
+            expect(payment?.paidAt).toEqual(new Date(res.body.data.paidAt.replace(' ', 'T') + 'Z'));
+            expect(res.body.data.paidAt).toMatch(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/);
+          }
           assertNoServerError(
             res,
             `approve adminId=${JSON.stringify(adminId)?.slice(0, 60)}`,
@@ -475,6 +484,10 @@ describe('fuzz: admin approve / reject', () => {
         const a = await createHttpApp(w);
         try {
           const id = await pendingRenewal(w);
+          await w.paymentService.submitPayment(OWNER, {
+            billingId: id,
+            transactionHash: '0xabc',
+          });
           const res = await http(a)
             .post(`/admin/billings/${id}/reject`)
             .send(reason === undefined ? {} : { reason });
@@ -512,6 +525,7 @@ describe('fuzz: admin approve / reject', () => {
       'admin: every status x evidence combination is controlled',
       fc.asyncProperty(
         fc.constantFrom(
+          'DRAFT',
           'PENDING',
           'PAID',
           'FAILED',

@@ -74,6 +74,9 @@ const sameValue = (stored: unknown, wanted: unknown): boolean => {
   if (stored instanceof ObjectId && wanted instanceof ObjectId) {
     return stored.equals(wanted);
   }
+  if (stored instanceof Date && wanted instanceof Date) {
+    return stored.getTime() === wanted.getTime();
+  }
   if (isOperatorQuery(wanted)) {
     const value = comparable(stored);
     if (value === undefined) {
@@ -250,6 +253,9 @@ export class FakeMongoCollection<T extends Doc> {
       return true;
     }
     return Object.entries(where).every(([key, wanted]) => {
+      if (key === '$or' && Array.isArray(wanted)) {
+        return wanted.some((clause) => this.matches(doc, clause));
+      }
       const field = key === '_id' ? 'id' : key;
       return sameValue((doc as Doc)[field], wanted);
     });

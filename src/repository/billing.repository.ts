@@ -9,6 +9,7 @@ import {
   CreateBillingRequestInput,
 } from '../entities/billing.entity';
 import { BillingStatus } from '../enum';
+import { toIsoTimestamp, toUtcMidnight } from '../utils/response.util';
 
 @Injectable()
 export class BillingRepository {
@@ -29,7 +30,7 @@ export class BillingRepository {
       currency: input.currency,
       description: input.description,
       status: 'PENDING',
-      dueAt: input.dueAt ? new Date(input.dueAt) : undefined,
+      dueAt: input.dueAt ? toUtcMidnight(new Date(input.dueAt)) : undefined,
       billingPeriod: input.billingPeriod,
       sourceEventId: input.sourceEventId,
       tokenCredit: input.tokenCredit,
@@ -66,8 +67,8 @@ export class BillingRepository {
       currency: input.currency,
       description: input.description,
       status,
-      dueAt: input.dueAt ? new Date(input.dueAt) : undefined,
-      paidAt: status === 'PAID' ? new Date() : undefined,
+      dueAt: input.dueAt ? toUtcMidnight(new Date(input.dueAt)) : undefined,
+      paidAt: status === 'PAID' ? toUtcMidnight(new Date()) : undefined,
       billingPeriod: input.billingPeriod,
       sourceEventId: input.sourceEventId,
       tokenCredit: input.tokenCredit,
@@ -89,22 +90,51 @@ export class BillingRepository {
 
   async createRequest(input: CreateBillingRequestInput): Promise<Billing> {
     const billing = this.billingRepository.create({
+      ...this.requestFields(input),
+      status: 'DRAFT',
+    });
+    return this.toBilling(await this.billingRepository.save(billing));
+  }
+
+  async findDraftRequest(subscriptionId: string): Promise<Billing | undefined> {
+    const draft = await this.billingRepository.findOneBy({
+      subscriptionId,
+      status: 'DRAFT',
+    });
+    return draft ? this.toBilling(draft) : undefined;
+  }
+
+  async updateDraftRequest(id: string, input: CreateBillingRequestInput) {
+    return this.updateDraft(id, this.requestFields(input));
+  }
+
+  async submitDraftRequest(id: string) {
+    return this.updateDraft(id, { status: 'PENDING' });
+  }
+
+  private async updateDraft(id: string, fields: Record<string, unknown>) {
+    const updated = await this.billingRepository.findOneAndUpdate(
+      { _id: new ObjectId(id), status: 'DRAFT' },
+      { $set: { ...fields, updatedAt: new Date() } },
+      { returnDocument: 'after' },
+    );
+    return updated ? this.findById(id) : undefined;
+  }
+
+  private requestFields(input: CreateBillingRequestInput) {
+    return {
       userId: input.userId,
       userRole: input.userRole,
       subscriptionId: input.subscriptionId,
       planId: input.planId,
       tier: input.tier,
-      tokenCredit: input.tokenCredit,
+      tokenCredit: input.tokenCredit ?? 0,
       expAt: new Date(input.expAt),
       amount: input.amount,
       currency: input.currency,
-      status: 'PENDING',
-      dueAt: new Date(input.expAt),
+      dueAt: toUtcMidnight(new Date(input.expAt)),
       billingState: input.billingState,
-    });
-
-    const saved = await this.billingRepository.save(billing);
-    return this.toBilling(saved);
+    };
   }
 
   async findLatestBySubscriptionId(
@@ -174,7 +204,7 @@ export class BillingRepository {
   }
 
   /**
-   * Renewal / plan-change requests still PENDING that were created before
+   * Drafts last updated before, or legacy pending requests created before
    * `createdBefore`: candidates for the unpaid-request timeout. (The caller
    * still checks that no payment was submitted.)
    */
@@ -183,8 +213,10 @@ export class BillingRepository {
   ): Promise<Billing[]> {
     const billings = await this.billingRepository.find({
       where: {
-        status: 'PENDING',
-        createdAt: { $lt: createdBefore },
+        $or: [
+          { status: 'DRAFT', updatedAt: { $lt: createdBefore } },
+          { status: 'PENDING', createdAt: { $lt: createdBefore } },
+        ],
       } as unknown as Partial<BillingEntity>,
     });
 
@@ -198,17 +230,23 @@ export class BillingRepository {
   }
 
   /**
-   * Cancels a request that is STILL pending, in one atomic step, so a request
+   * Cancels a stale draft or legacy pending request in one atomic step, so a request
    * that was approved, rejected or paid meanwhile is never cancelled.
-   * Undefined when it was no longer pending.
+   * Undefined when it changed while the timeout job was running.
    */
   async cancelPendingRequest(
     id: string,
     reason: string,
     now: Date,
+    draftUpdatedAt?: string,
   ): Promise<Billing | undefined> {
     const updated = await this.billingRepository.findOneAndUpdate(
-      { _id: new ObjectId(id), status: 'PENDING' },
+      {
+        _id: new ObjectId(id),
+        ...(draftUpdatedAt
+          ? { status: 'DRAFT', updatedAt: new Date(draftUpdatedAt) }
+          : { status: 'PENDING' }),
+      },
       {
         // No cancelledAt: on a billing row that marks a cancelled
         // SUBSCRIPTION (status EXPIRED). updatedAt records when this happened.
@@ -341,7 +379,7 @@ export class BillingRepository {
 
     const updated = this.billingRepository.merge(billing, {
       status,
-      paidAt: status === 'PAID' ? new Date() : billing.paidAt,
+      paidAt: status === 'PAID' ? toUtcMidnight(new Date()) : billing.paidAt,
       tokenBalance: tokenBalance ?? billing.tokenBalance,
     });
 
@@ -364,8 +402,8 @@ export class BillingRepository {
       currency: billing.currency,
       description: billing.description,
       status: billing.status,
-      dueAt: this.toOptionalISOString(billing.dueAt),
-      paidAt: this.toOptionalISOString(billing.paidAt),
+      dueAt: toIsoTimestamp(billing.dueAt),
+      paidAt: toIsoTimestamp(billing.paidAt),
       billingPeriod: billing.billingPeriod,
       sourceEventId: billing.sourceEventId,
       billingState: billing.billingState,

@@ -8,6 +8,7 @@ import { Billing } from '../entities/billing.entity';
 import { CreatePaymentInput, PaymentTransaction } from '../entities/payment.entity';
 import { BillingRepository } from '../repository/billing.repository';
 import { PaymentRepository } from '../repository/payment.repository';
+import { billingLocks } from '../utils/keyed-mutex.util';
 import { assertObjectId } from '../utils/mongo.util';
 import {
   assertTrustedReceiptReference,
@@ -36,6 +37,16 @@ export class PaymentService {
     receipt?: UploadableFile,
   ): Promise<PaymentSubmission> {
     assertObjectId(input.billingId, 'billingId');
+    return billingLocks.run(`billing:${input.billingId.toLowerCase()}`, () =>
+      this.savePayment(userId, input, receipt),
+    );
+  }
+
+  private async savePayment(
+    userId: string,
+    input: CreatePaymentInput,
+    receipt?: UploadableFile,
+  ): Promise<PaymentSubmission> {
 
     const billing = await this.billingRepository.findById(input.billingId);
     if (!billing) {
@@ -46,10 +57,24 @@ export class PaymentService {
       throw new ForbiddenException('Billing request belongs to another user');
     }
 
-    if (billing.status !== 'PENDING' || !billing.billingState) {
+    if (
+      (billing.status !== 'PENDING' && billing.status !== 'DRAFT') ||
+      !billing.billingState
+    ) {
       throw new BadRequestException(
         'Payment can only be submitted for a pending renewal or plan-change request',
       );
+    }
+
+    if (billing.status === 'DRAFT') {
+      // A retry can finish a transition interrupted after the evidence was saved.
+      const existingPayment = await this.findLatestForBilling(billing.id);
+      if (existingPayment) {
+        return {
+          billing: await this.markDraftPending(billing.id),
+          payment: existingPayment,
+        };
+      }
     }
 
     // Without a file, a receiptUrl / receiptKey sent as text must point at our
@@ -95,6 +120,11 @@ export class PaymentService {
       status: 'PENDING',
     });
 
+    const submittedBilling =
+      billing.status === 'DRAFT'
+        ? await this.markDraftPending(billing.id)
+        : billing;
+
     // Tell the admins on Telegram, as subscription does for a first payment.
     // Not awaited: Telegram never delays or fails the user's answer.
     void this.telegram
@@ -120,7 +150,15 @@ export class PaymentService {
       })
       .catch(() => undefined);
 
-    return { billing, payment };
+    return { billing: submittedBilling, payment };
+  }
+
+  private async markDraftPending(billingId: string): Promise<Billing> {
+    const billing = await this.billingRepository.submitDraftRequest(billingId);
+    if (!billing) {
+      throw new BadRequestException('The billing draft is no longer open');
+    }
+    return billing;
   }
 
   async findLatestForBilling(

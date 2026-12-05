@@ -46,6 +46,8 @@ describe('BillingService', () => {
       create: jest.fn(),
       createIfNotExists: jest.fn(),
       createRequest: jest.fn(),
+      findDraftRequest: jest.fn(),
+      updateDraftRequest: jest.fn(),
       findLatestBySubscriptionId: jest.fn(),
       findActiveSubscriptionIds: jest.fn(),
       markExpired: jest.fn(),

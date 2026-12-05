@@ -12,6 +12,7 @@ import {
   Billing,
   BillingRequestResult,
   CreateBillingInput,
+  CreateBillingRequestInput,
   SubscriptionSummary,
 } from '../entities/billing.entity';
 import { Plan } from '../entities/plan.entity';
@@ -30,7 +31,7 @@ import {
   assertValidCreateBillingInput,
   assertPlanId,
 } from '../utils/input-validation.util';
-import { KeyedMutex } from '../utils/keyed-mutex.util';
+import { billingLocks } from '../utils/keyed-mutex.util';
 import { errorMessage } from '../utils/error.util';
 import { normaliseRole } from '../utils/user-role.util';
 import { assertObjectId } from '../utils/mongo.util';
@@ -72,7 +73,7 @@ export class BillingService implements OnModuleInit, OnModuleDestroy {
   private intervalId?: NodeJS.Timeout;
   private expiryCheckRunning = false;
   // Serialises the read-check-write flows (see KeyedMutex for its scope).
-  private readonly locks = new KeyedMutex();
+  private readonly locks = billingLocks;
 
   constructor(
     private readonly billingRepository: BillingRepository,
@@ -256,6 +257,7 @@ export class BillingService implements OnModuleInit, OnModuleDestroy {
       request.id,
       `Payment not submitted within ${REQUEST_PAYMENT_TIMEOUT_HOURS} hours`,
       now,
+      ...(request.status === 'DRAFT' ? [request.updatedAt] : []),
     );
     if (!cancelled) {
       return;
@@ -347,7 +349,7 @@ export class BillingService implements OnModuleInit, OnModuleDestroy {
         : new Date();
     const expAt = this.calculateExpiration(baseDate, plan.billingCycle);
 
-    const billing = await this.billingRepository.createRequest({
+    const billing = await this.saveRequestDraft({
       userId: snapshot.userId,
       subscriptionId,
       planId: plan.id,
@@ -407,7 +409,7 @@ export class BillingService implements OnModuleInit, OnModuleDestroy {
       ? new Date(snapshot.expAt)
       : this.calculateExpiration(new Date(), plan.billingCycle);
 
-    const billing = await this.billingRepository.createRequest({
+    const billing = await this.saveRequestDraft({
       userId: snapshot.userId,
       subscriptionId,
       planId: plan.id,
@@ -422,6 +424,35 @@ export class BillingService implements OnModuleInit, OnModuleDestroy {
 
     this.publishRequestCreated(billing);
     return this.toRequestResult(billing, snapshot, plan);
+  }
+
+  private async saveRequestDraft(
+    input: CreateBillingRequestInput,
+  ): Promise<Billing> {
+    const draft = await this.billingRepository.findDraftRequest(
+      input.subscriptionId,
+    );
+    if (!draft) {
+      await this.assertNoPendingRequest(input.subscriptionId);
+      return this.billingRepository.createRequest(input);
+    }
+
+    return this.locks.run(this.billingLockKey(draft.id), async () => {
+      if (await this.paymentService.findLatestForBilling(draft.id)) {
+        throw new BadRequestException(
+          'Payment evidence already exists for this request',
+        );
+      }
+      const updated = await this.billingRepository.updateDraftRequest(
+        draft.id,
+        input,
+      );
+      if (!updated) {
+        throw new BadRequestException('The billing draft is no longer editable');
+      }
+      await this.evictCache(draft.id);
+      return updated;
+    });
   }
 
   private toRequestResult(
@@ -772,7 +803,9 @@ export class BillingService implements OnModuleInit, OnModuleDestroy {
       throw new ForbiddenException('Billing belongs to another user');
     }
 
-    await this.writeCache(cacheKey, billing);
+    if (billing.status !== 'DRAFT') {
+      await this.writeCache(cacheKey, billing);
+    }
     return billing;
   }
 

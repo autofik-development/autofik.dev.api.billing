@@ -76,7 +76,8 @@ const BILLING_REQUEST_RESULT_SCHEMA = envelope({
         subscriptionId: { type: 'string' },
         planId: { type: 'string' },
         tier: { type: 'string', example: 'Starter' },
-        status: { type: 'string', example: 'PENDING' },
+        status: { type: 'string', example: 'DRAFT' },
+        billingState: { type: 'string', enum: ['RENEWAL', 'PLAN_CHANGE'] },
         amount: { type: 'number', example: 25 },
         currency: { type: 'string', example: 'USD' },
         expAt: { type: 'string', format: 'date-time' },
@@ -318,7 +319,7 @@ export class BillingController {
   @ApiHeader(USER_CONTEXT_HEADER)
   @ApiCreatedResponse({
     description:
-      'Pending renewal request, with token breakdown and KHQR details',
+      'Draft renewal request, with token breakdown and KHQR details',
     schema: BILLING_REQUEST_RESULT_SCHEMA,
   })
   async renew(
@@ -368,7 +369,7 @@ export class BillingController {
   })
   @ApiCreatedResponse({
     description:
-      'Pending plan-change request, with token breakdown and KHQR details',
+      'Draft plan-change request, with token breakdown and KHQR details',
     schema: BILLING_REQUEST_RESULT_SCHEMA,
   })
   async changePlan(
