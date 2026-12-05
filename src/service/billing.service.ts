@@ -196,7 +196,7 @@ export class BillingService implements OnModuleInit, OnModuleDestroy {
     if (
       !latest ||
       !latest.expAt ||
-      new Date(latest.expAt).getTime() >= now.getTime()
+      new Date(latest.expAt).getTime() > now.getTime()
     ) {
       return;
     }
@@ -637,22 +637,16 @@ export class BillingService implements OnModuleInit, OnModuleDestroy {
       throw new BadRequestException('Subscription is already cancelled');
     }
 
+    if (snapshot.status !== 'PAID' || !snapshot.expAt || Date.parse(snapshot.expAt) <= Date.now()) {
+      throw new BadRequestException('Subscription is no longer active');
+    }
+
     const updated = await this.billingRepository.cancel(snapshot.id, reason);
     if (!updated) {
-      throw new NotFoundException(
-        `Billing ${snapshot.id} was removed while the cancellation was being saved`,
-      );
+      throw new BadRequestException('Subscription can no longer be cancelled');
     }
 
     await this.evictCache(snapshot.id);
-
-    if (updated.cancelledAt) {
-      this.publishExpired(updated, new Date(updated.cancelledAt));
-    } else {
-      this.logger.warn(
-        `Skipping subscription.expired publish for billing ${updated.id}: missing cancelledAt`,
-      );
-    }
 
     return updated;
   }

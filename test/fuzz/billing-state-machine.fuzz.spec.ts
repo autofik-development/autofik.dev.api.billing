@@ -431,6 +431,7 @@ async function applyOperation(
     }
 
     case 'cancel': {
+      const alreadyCancelled = Boolean(snapshot?.cancelledAt);
       const outcome = await attempt(() =>
         world.billingService.cancelSubscription(
           actor(op.actor),
@@ -446,9 +447,14 @@ async function applyOperation(
       } else if (snapshot.userId !== actor(op.actor)) {
         if (outcome.ok || outcome.status !== 403)
           fail("cancelling another user's subscription => 403", outcome);
-      } else if (snapshot.cancelledAt) {
+      } else if (
+        alreadyCancelled ||
+        snapshot.status !== 'PAID' ||
+        !snapshot.expAt ||
+        new Date(snapshot.expAt).getTime() <= Date.now()
+      ) {
         if (outcome.ok || outcome.status !== 400)
-          fail('already cancelled => 400', outcome);
+          fail('inactive or already cancelled => 400', outcome);
       } else {
         if (!outcome.ok)
           fail(
@@ -458,8 +464,8 @@ async function applyOperation(
         const row = billingRows(world).find(
           (r) => r.id.toHexString() === snapshot.id.toHexString(),
         );
-        if (row.status !== 'EXPIRED' || !row.cancelledAt)
-          fail('cancelled snapshot must be EXPIRED with cancelledAt');
+        if (row.status !== 'PAID' || !row.cancelledAt)
+          fail('scheduled cancellation must retain PAID status and record cancelledAt');
         if (row.tokenBalance !== snapshot.tokenBalance)
           fail('cancellation changed the token balance');
       }
@@ -509,7 +515,7 @@ async function applyOperation(
           newlyExpired += 1;
           if (was !== 'PAID' || row.status !== 'EXPIRED')
             fail(`expiry job changed ${was} -> ${row.status}`);
-          if (!(row.expAt instanceof Date) || row.expAt.getTime() >= now)
+          if (!(row.expAt instanceof Date) || row.expAt.getTime() > now)
             fail('expiry job expired a row that is not past due');
         }
       }

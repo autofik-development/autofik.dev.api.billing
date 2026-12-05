@@ -278,7 +278,7 @@ describe('fuzz: concurrent operations', () => {
     );
   });
 
-  it('N concurrent cancellations cancel once and publish one expiry event', async () => {
+  it('N concurrent cancellations schedule once without publishing an early expiry', async () => {
     await assertProperty(
       'concurrency: duplicate cancellation',
       fc.asyncProperty(copiesArb, yieldScheduleArb, async (copies, yields) => {
@@ -294,7 +294,7 @@ describe('fuzz: concurrent operations', () => {
           const expired = world.rabbit.byKey(
             'billing.subscription_expired',
           ).length;
-          if (expired !== 1)
+          if (expired !== 0)
             throw new Error(`${expired} subscription_expired events published`);
         } finally {
           world.dispose();

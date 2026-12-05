@@ -454,7 +454,7 @@ describe('regression: concurrency', () => {
     }
   });
 
-  // Before: both cancellations succeeded and two expiry events went out.
+  // Duplicate cancellation schedules the end of the period once.
   it('double-tapped cancel cancels once', async () => {
     const world = createWorld({ yields: [0] });
     try {
@@ -466,7 +466,7 @@ describe('regression: concurrency', () => {
       );
       expect(results.sort()).toEqual([400, 'ok']);
       expect(world.rabbit.byKey('billing.subscription_expired')).toHaveLength(
-        1,
+        0,
       );
     } finally {
       world.dispose();
@@ -533,6 +533,50 @@ describe('regression: admin / reject / payment inputs', () => {
       ).toHaveLength(0);
     },
   );
+
+  it('keeps tokens usable until the scheduled cancellation takes effect', async () => {
+    const owner = '00000000-0000-4000-8000-000000000001';
+    const subscriptionId = 'scheduled-cancellation';
+    await seedSubscription(ctx.world, {
+      subscriptionId,
+      userId: owner,
+      tokensGranted: 50,
+      tokenBalance: 50,
+    });
+    const res = await http(app)
+      .post(`/billings/subscriptions/${subscriptionId}/cancel`)
+      .set(gatewayHeaders(validGatewayUser(owner)))
+      .send({ reason: 'Too expensive' });
+
+    expect(res.status).toBe(201);
+    expect(res.body.data).toMatchObject({
+      status: 'PAID',
+      state: 'CANCELLED',
+      cancellationReason: 'Too expensive',
+    });
+    const current = await ctx.world.billingService.getCurrentSubscription(owner, subscriptionId);
+    expect(current).toMatchObject({ status: 'PAID', state: 'CANCELLED' });
+    const billing = await ctx.world.internalBillingService.verify(owner, 'GARAGE');
+    expect(billing).toMatchObject({ canUse: true, tokenBalance: 50 });
+    await expect(ctx.world.internalBillingService.consumeToken(owner, 'job-before-expiry', 'GARAGE'))
+      .resolves.toMatchObject({ tokenBalance: 49 });
+    expect(ctx.world.rabbit.byKey('billing.subscription_expired')).toHaveLength(0);
+
+    const saved = [...ctx.world.billingCol.docs.values()]
+      .find((row) => row.subscriptionId === subscriptionId && row.status === 'PAID');
+    if (!saved) throw new Error('Expected the paid subscription billing');
+    saved.expAt = new Date(Date.now() - 1000);
+    const job = ctx.world.billingService as unknown as { checkExpirations(): Promise<void> };
+    await job.checkExpirations();
+
+    await expect(ctx.world.internalBillingService.verify(owner, 'GARAGE'))
+      .resolves.toMatchObject({ canUse: false, expired: true });
+    await expect(ctx.world.internalBillingService.consumeToken(owner, 'job-after-expiry', 'GARAGE'))
+      .rejects.toThrow('Plan has expired');
+    await expect(ctx.world.billingService.getCurrentSubscription(owner, subscriptionId))
+      .resolves.toMatchObject({ status: 'EXPIRED', state: 'CANCELLED' });
+    expect(ctx.world.rabbit.byKey('billing.subscription_expired')).toHaveLength(1);
+  });
 
   it('cancel needs a text reason', async () => {
     const res = await http(app)

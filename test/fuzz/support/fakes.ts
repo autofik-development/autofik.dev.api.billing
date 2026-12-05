@@ -96,7 +96,8 @@ const sameValue = (stored: unknown, wanted: unknown): boolean => {
       bound('$lte', (limit) => value <= limit)
     );
   }
-  return stored === wanted;
+  // A MongoDB null query also matches an absent field.
+  return wanted === null ? stored == null : stored === wanted;
 };
 
 /** The subset of TypeORM's MongoRepository the repositories use. */
