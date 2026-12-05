@@ -328,7 +328,16 @@ export class BillingService implements OnModuleInit, OnModuleDestroy {
       subscriptionId,
       planId: snapshot.planId,
       planName: plan?.name ?? null,
+      features: {
+        items: Object.fromEntries(
+          (plan?.features ?? []).map(({ displayOrder, feature }) => [
+            String(displayOrder),
+            feature,
+          ]),
+        ),
+      },
       tier: snapshot.tier ?? plan?.tier,
+      price: snapshot.amount,
       currency: snapshot.currency,
       status: snapshot.status,
       state,
