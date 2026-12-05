@@ -27,7 +27,7 @@ silenceLogs();
 /**
  * The SOS service's internal routes: verify a customer's billing before a job,
  * then cut exactly one token after it. Behind ServiceKeyMiddleware
- * (X-Service-Key = SOS_SERVICE_KEY), reached server to server only.
+ * (X-Service-Key = BILLING_SERVICE_KEY), reached server to server only.
  */
 
 const USER = '11cf5fc5-20dc-44c8-a346-6dd3b323dd66';
@@ -110,15 +110,15 @@ describe('internal billing routes for the SOS service', () => {
       },
     );
 
-    it('refuses everyone when SOS_SERVICE_KEY is not set', async () => {
-      const saved = process.env.SOS_SERVICE_KEY;
-      process.env.SOS_SERVICE_KEY = '';
+    it('refuses everyone when BILLING_SERVICE_KEY is not set', async () => {
+      const saved = process.env.BILLING_SERVICE_KEY;
+      process.env.BILLING_SERVICE_KEY = '';
       try {
         const res = await verify(app, USER);
         expect(res.status).toBe(401);
         expect(res.body.message).toBe('Service access is not configured');
       } finally {
-        process.env.SOS_SERVICE_KEY = saved;
+        process.env.BILLING_SERVICE_KEY = saved;
       }
     });
   });

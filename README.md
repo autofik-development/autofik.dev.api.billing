@@ -29,7 +29,7 @@
 
 SOS calls billing **directly**, server to server - not through the customer
 gateway. Keep `/internal/*` off the public ingress. Both routes need the
-`X-Service-Key` header equal to `SOS_SERVICE_KEY` (unset = 401 for everyone).
+`X-Service-Key` header equal to `BILLING_SERVICE_KEY` (unset = 401 for everyone).
 That value is the same on every call, so the caller reads it from its own env
 once and sets it in the HTTP client - not at each call site - exactly as this
 service does when it calls the plan service. `verify` additionally needs a
@@ -47,7 +47,7 @@ customer's SSO **uuid**, which SOS gets from SSO verify-token.
 
    ```
    GET /internal/billings/verify?userId=<uuid>&userRole=GARAGE
-   X-Service-Key: <SOS_SERVICE_KEY>   # from env, set once in the client
+   X-Service-Key: <BILLING_SERVICE_KEY>   # from env, set once in the client
    # userRole is per customer, from SSO verify-token
    ```
 

@@ -4,11 +4,11 @@ import { sameSecret } from '../utils/secret.util';
 
 /**
  * Internal routes for the SOS service (verify billing, consume a token): the
- * caller must present X-Service-Key equal to SOS_SERVICE_KEY, a secret shared
+ * caller must present X-Service-Key equal to BILLING_SERVICE_KEY, a secret shared
  * with the SOS team only. SOS verifies the customer with SSO itself and sends
  * the customer's uuid, so user-context is not read here.
  *
- * Unset SOS_SERVICE_KEY refuses every request: a service missing the secret
+ * Unset BILLING_SERVICE_KEY refuses every request: a service missing the secret
  * must not leave these routes open. Read per request so a rotated value is
  * picked up without a restart.
  */
@@ -17,7 +17,7 @@ export class ServiceKeyMiddleware implements NestMiddleware {
   private readonly logger = new Logger(ServiceKeyMiddleware.name);
 
   use(req: Request, res: Response, next: NextFunction): void {
-    const expected = process.env.SOS_SERVICE_KEY?.trim() ?? '';
+    const expected = process.env.BILLING_SERVICE_KEY?.trim() ?? '';
     const header = req.headers['x-service-key'];
     const presented =
       (Array.isArray(header) ? header[0] : header)?.trim() ?? '';
