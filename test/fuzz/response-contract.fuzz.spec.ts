@@ -397,7 +397,8 @@ describe('fuzz: HTTP response contract across every route', () => {
       .set(ownerHeaders())
       .send({ reason: 'moving' });
     assertEnvelope(cancel, 'cancel');
-    expect(cancel.body.data.status).toBe('EXPIRED');
+    expect(cancel.body.data.status).toBe('PAID');
+    expect(cancel.body.data.state).toBe('CANCELLED');
 
     const again = await http(app)
       .post('/billings/subscriptions/sub-1/cancel')

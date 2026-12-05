@@ -508,7 +508,7 @@ export function dataViolations(world: World): string[] {
         violations.push(`${label}: ${field} is not a string (${typeof value})`);
       }
     }
-    if (row.cancelledAt && row.status !== 'EXPIRED') {
+    if (row.cancelledAt && row.status !== 'EXPIRED' && row.status !== 'PAID') {
       violations.push(
         `${label}: cancelledAt set while status is ${row.status}`,
       );

@@ -412,7 +412,7 @@ export class BillingController {
   @Post('subscriptions/:subscriptionId/cancel')
   @ApiOperation({
     summary:
-      'Cancel an active subscription immediately - access ends now, plan is marked expired',
+      'Schedule cancellation for the end of the current paid period',
   })
   @ApiParam({ name: 'subscriptionId' })
   @ApiHeader(AUTHORIZATION_HEADER)
@@ -443,7 +443,7 @@ export class BillingController {
       this.logger.log(`cancel success subscriptionId=${subscriptionId}`);
 
       return successResponse(
-        billing,
+        { ...billing, state: 'CANCELLED' as const },
         'Subscription cancelled successfully',
         'BILLING_CANCEL_SUCCESS',
       );

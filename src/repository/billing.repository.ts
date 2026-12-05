@@ -179,17 +179,13 @@ export class BillingRepository {
   }
 
   async markExpired(id: string): Promise<Billing | undefined> {
-    const billing = await this.billingRepository.findOneBy(this.byObjectId(id));
+    const updated = await this.billingRepository.findOneAndUpdate(
+      { _id: new ObjectId(id), status: 'PAID' },
+      { $set: { status: 'EXPIRED', updatedAt: new Date() } },
+      { returnDocument: 'after' },
+    );
 
-    if (!billing) {
-      return undefined;
-    }
-
-    const updated = this.billingRepository.merge(billing, {
-      status: 'EXPIRED',
-    });
-    const saved = await this.billingRepository.save(updated);
-    return this.toBilling(saved);
+    return updated ? this.findById(id) : undefined;
   }
 
   async findPendingRequestBySubscriptionId(
@@ -279,20 +275,21 @@ export class BillingRepository {
   }
 
   async cancel(id: string, reason: string): Promise<Billing | undefined> {
-    const billing = await this.billingRepository.findOneBy(this.byObjectId(id));
+    const now = new Date();
+    const updated = await this.billingRepository.findOneAndUpdate(
+      {
+        _id: new ObjectId(id),
+        status: 'PAID',
+        cancelledAt: null,
+        expAt: { $gt: now },
+      },
+      {
+        $set: { cancelledAt: now, cancellationReason: reason, updatedAt: now },
+      },
+      { returnDocument: 'after' },
+    );
 
-    if (!billing) {
-      return undefined;
-    }
-
-    const updated = this.billingRepository.merge(billing, {
-      status: 'EXPIRED',
-      cancelledAt: new Date(),
-      cancellationReason: reason,
-    });
-
-    const saved = await this.billingRepository.save(updated);
-    return this.toBilling(saved);
+    return updated ? this.findById(id) : undefined;
   }
 
   async findById(id: string): Promise<Billing | undefined> {
