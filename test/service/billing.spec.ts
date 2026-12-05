@@ -186,10 +186,35 @@ describe('BillingService', () => {
       expect(summary).toEqual({
         subscriptionId: 'sub-1',
         planId: 'plan-1',
+        planName: null,
         tier: 'Standard',
+        currency: 'USD',
         status: 'EXPIRED',
+        state: 'EXPIRED',
         tokenBalance: 120,
         expAt: baseBilling.expAt,
+      });
+    });
+
+    it('distinguishes manual cancellation from expiry and includes the plan name', async () => {
+      billingRepository.findLatestBySubscriptionId.mockResolvedValue({
+        ...baseBilling,
+        status: 'EXPIRED',
+        cancelledAt: '2026-12-05T10:14:23.000Z',
+      });
+      planService.getPlan.mockResolvedValue({
+        id: 'plan-1',
+        name: 'Garage Standard',
+        tier: 'Pro',
+        price: 20,
+        billingCycle: 'MONTHLY',
+      });
+
+      await expect(service.getCurrentSubscription('user-1', 'sub-1')).resolves.toMatchObject({
+        status: 'EXPIRED',
+        state: 'CANCELLED',
+        planName: 'Garage Standard',
+        tier: 'Standard',
       });
     });
 

@@ -308,11 +308,30 @@ export class BillingService implements OnModuleInit, OnModuleDestroy {
   ): Promise<SubscriptionSummary> {
     const snapshot = await this.getActiveSnapshot(userId, subscriptionId);
 
+    let plan: Plan | undefined;
+    if (snapshot.planId) {
+      try {
+        plan = await this.planService.getPlan(snapshot.planId);
+      } catch (error) {
+        this.logger.warn(
+          `Could not retrieve plan ${snapshot.planId} for current subscription: ${errorMessage(error)}`,
+        );
+      }
+    }
+    const state = snapshot.cancelledAt
+      ? 'CANCELLED'
+      : snapshot.status === 'EXPIRED'
+        ? 'EXPIRED'
+        : 'ACTIVE';
+
     return {
       subscriptionId,
       planId: snapshot.planId,
-      tier: snapshot.tier,
+      planName: plan?.name ?? null,
+      tier: snapshot.tier ?? plan?.tier,
+      currency: snapshot.currency,
       status: snapshot.status,
+      state,
       tokenBalance: snapshot.tokenBalance ?? 0,
       expAt: snapshot.expAt,
     };

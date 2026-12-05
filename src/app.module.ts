@@ -22,6 +22,7 @@ import {
   TokenUsageEntity,
 } from './entities';
 import { MicroserviceTokenSdk } from './graphql/context/microservice-token-sdk';
+import { AdminTokenMiddleware } from './middleware/admin-token.middleware';
 import { AuthMiddleware } from './middleware/auth.middleware';
 import { ServiceKeyMiddleware } from './middleware/service-key.middleware';
 import {
@@ -84,6 +85,12 @@ export class AppModule implements NestModule {
     // take X-Service-Key, a secret only the SOS team holds - no caller
     // identity, no admin token.
     consumer.apply(ServiceKeyMiddleware).forRoutes(InternalBillingController);
+
+    consumer.apply(AdminTokenMiddleware).forRoutes(
+      { path: 'billings', method: RequestMethod.GET },
+      AdminBillingController,
+      AdminTokenAttemptController,
+    );
 
     // BillingController's currentSubscription/renew/change-plan/cancel/me/
     // findOne routes and BillingPaymentController's submitPayment all resolve
