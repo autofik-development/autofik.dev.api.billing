@@ -163,7 +163,9 @@ export interface SubscriptionSummary {
   subscriptionId: string;
   planId?: string;
   planName: string | null;
+  features: { items: Record<string, string> };
   tier?: string;
+  price: number;
   currency: string;
   status: BillingStatus;
   state: 'ACTIVE' | 'EXPIRED' | 'CANCELLED';

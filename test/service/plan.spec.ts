@@ -189,7 +189,7 @@ describe('PlanService', () => {
                 currency_code: 'usd',
                 billing_cycle: 'monthly',
                 yearly_tokens: 0,
-                features: { items: ['First', 'Second'] },
+                features: { items: { '3': 'Second', '1': 'First' } },
                 qr_image: 'https://cdn.example/khqr.jpg',
                 deep_link: 'https://bank.example/pay?key=khqr',
                 metadata: null,
@@ -216,7 +216,7 @@ describe('PlanService', () => {
         deepLink: 'https://bank.example/pay?key=khqr',
         features: [
           { feature: 'First', displayOrder: 1 },
-          { feature: 'Second', displayOrder: 2 },
+          { feature: 'Second', displayOrder: 3 },
         ],
       });
     });

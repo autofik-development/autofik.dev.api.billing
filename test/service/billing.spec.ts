@@ -187,7 +187,9 @@ describe('BillingService', () => {
         subscriptionId: 'sub-1',
         planId: 'plan-1',
         planName: null,
+        features: { items: {} },
         tier: 'Standard',
+        price: 20,
         currency: 'USD',
         status: 'EXPIRED',
         state: 'EXPIRED',
@@ -205,6 +207,7 @@ describe('BillingService', () => {
       planService.getPlan.mockResolvedValue({
         id: 'plan-1',
         name: 'Garage Standard',
+        features: [{ feature: 'Boosted search ranking', displayOrder: 1 }],
         tier: 'Pro',
         price: 20,
         billingCycle: 'MONTHLY',
@@ -214,6 +217,7 @@ describe('BillingService', () => {
         status: 'EXPIRED',
         state: 'CANCELLED',
         planName: 'Garage Standard',
+        features: { items: { '1': 'Boosted search ranking' } },
         tier: 'Standard',
       });
     });

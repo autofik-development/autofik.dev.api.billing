@@ -78,7 +78,7 @@ type CatalogPlan = {
   qr_image?: string | null;
   deepLink?: string;
   deep_link?: string | null;
-  features?: CatalogPlanFeature[] | { items?: string[] };
+  features?: CatalogPlanFeature[] | { items?: string[] | Record<string, string> };
   metadata?: Record<string, unknown> | null;
 };
 
@@ -398,19 +398,27 @@ export class PlanService implements OnModuleInit, OnModuleDestroy {
   }
 
   private toFeatures(
-    features?: CatalogPlanFeature[] | { items?: string[] },
+    features?: CatalogPlanFeature[] | { items?: string[] | Record<string, string> },
   ): PlanFeature[] | undefined {
-    // The plan service returns `{ items: string[] }`; the object array is a legacy shape.
     if (!Array.isArray(features)) {
       const items = features?.items;
-
-      if (!Array.isArray(items)) {
+      if (!items || typeof items !== 'object') {
         return undefined;
       }
 
-      const mappedItems = items
-        .filter((item): item is string => typeof item === 'string')
-        .map((item, index) => ({ feature: item, displayOrder: index + 1 }));
+      const mappedItems = Array.isArray(items)
+        ? items
+            .filter((item): item is string => typeof item === 'string')
+            .map((feature, index) => ({ feature, displayOrder: index + 1 }))
+        : Object.entries(items)
+            .filter(
+              ([key, feature]) =>
+                /^[1-9]\d*$/.test(key) &&
+                Number.isSafeInteger(Number(key)) &&
+                typeof feature === 'string',
+            )
+            .map(([key, feature]) => ({ feature, displayOrder: Number(key) }))
+            .sort((left, right) => left.displayOrder - right.displayOrder);
 
       return mappedItems.length > 0 ? mappedItems : undefined;
     }
