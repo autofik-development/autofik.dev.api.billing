@@ -162,8 +162,11 @@ export interface BillingRequestResult {
 export interface SubscriptionSummary {
   subscriptionId: string;
   planId?: string;
+  planName: string | null;
   tier?: string;
+  currency: string;
   status: BillingStatus;
+  state: 'ACTIVE' | 'EXPIRED' | 'CANCELLED';
   tokenBalance: number;
   expAt?: string;
 }
