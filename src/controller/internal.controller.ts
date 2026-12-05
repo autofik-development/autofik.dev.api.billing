@@ -111,7 +111,7 @@ export class InternalBillingController {
     name: 'X-Service-Key',
     required: true,
     description:
-      "Secret shared with the SOS service; must equal this service's BILLING_SERVICE_KEY (see ServiceKeyMiddleware).",
+      "Secret shared with the SOS service; must equal this service's SOS_SERVICE_KEY (see ServiceKeyMiddleware).",
   })
   @ApiBody({
     schema: {

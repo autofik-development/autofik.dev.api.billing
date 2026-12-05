@@ -8,7 +8,7 @@ import {
   PaymentTransactionEntity,
 } from '../entities/payment.entity';
 import { PaymentStatus } from '../enum';
-import { toUtcDate, toUtcMidnight } from '../utils/response.util';
+import { toIsoTimestamp, toUtcMidnight } from '../utils/response.util';
 
 export interface CreatePaymentRecordInput {
   billingId: string;
@@ -95,7 +95,7 @@ export class PaymentRepository {
       receiptUrl: payment.receiptUrl,
       receiptKey: payment.receiptKey,
       status: payment.status,
-      paidAt: toUtcDate(payment.paidAt),
+      paidAt: toIsoTimestamp(payment.paidAt),
       createdAt: payment.createdAt.toISOString(),
     };
   }

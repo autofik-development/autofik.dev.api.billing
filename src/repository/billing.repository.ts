@@ -9,7 +9,7 @@ import {
   CreateBillingRequestInput,
 } from '../entities/billing.entity';
 import { BillingStatus } from '../enum';
-import { toUtcDate, toUtcMidnight } from '../utils/response.util';
+import { toIsoTimestamp, toUtcMidnight } from '../utils/response.util';
 
 @Injectable()
 export class BillingRepository {
@@ -402,8 +402,8 @@ export class BillingRepository {
       currency: billing.currency,
       description: billing.description,
       status: billing.status,
-      dueAt: toUtcDate(billing.dueAt),
-      paidAt: toUtcDate(billing.paidAt),
+      dueAt: toIsoTimestamp(billing.dueAt),
+      paidAt: toIsoTimestamp(billing.paidAt),
       billingPeriod: billing.billingPeriod,
       sourceEventId: billing.sourceEventId,
       billingState: billing.billingState,

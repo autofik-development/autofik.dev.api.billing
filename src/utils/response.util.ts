@@ -5,7 +5,7 @@ export interface ApiSuccessResponse<T> {
   data: T;
 }
 
-const dateOnlyFields = new Set([
+const timestampFields = new Set([
   'createdAt',
   'updatedAt',
   'approvedAt',
@@ -31,13 +31,13 @@ function formatResponseDates(value: unknown): unknown {
   return Object.fromEntries(
     Object.entries(value).map(([key, field]) => {
       if (
-        dateOnlyFields.has(key) &&
+        timestampFields.has(key) &&
         typeof field === 'string' &&
-        /^\d{4}-\d{2}-\d{2}T/.test(field)
+        /^\d{4}-\d{2}-\d{2}(?:$|T)/.test(field)
       ) {
         const timestamp = Date.parse(field);
         if (Number.isFinite(timestamp)) {
-          return [key, toUtcDate(new Date(timestamp))];
+          return [key, new Date(timestamp).toISOString().slice(0, 19).replace('T', ' ')];
         }
       }
       return [key, formatResponseDates(field)];
@@ -53,10 +53,10 @@ export function successResponse<T>(
   return { status: 'success', message, code, data: formatResponseDates(data) as T };
 }
 
-/** Format new dates and legacy MongoDB timestamps as UTC calendar dates. */
-export function toUtcDate(value?: Date | string | null): string | undefined {
+/** Serialize MongoDB Date values and support legacy date strings. */
+export function toIsoTimestamp(value?: Date | string | null): string | undefined {
   return value instanceof Date
-    ? value.toISOString().slice(0, 10)
+    ? value.toISOString()
     : (value ?? undefined);
 }
 
