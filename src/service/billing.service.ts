@@ -164,13 +164,25 @@ export class BillingService implements OnModuleInit, OnModuleDestroy {
 
     this.expiryCheckRunning = true;
     try {
+      for (const pending of await this.billingRepository.findPendingFreeFallbacks()) {
+        if (pending.subscriptionId) {
+          try {
+            await this.locks.run(`subscription:${pending.subscriptionId}`, () =>
+              this.finishFreeFallback(pending),
+            );
+          } catch (error) {
+            this.logger.error(`Free fallback failed billingId=${pending.id}: ${errorMessage(error)}`);
+          }
+        }
+      }
+
       const subscriptionIds =
         await this.billingRepository.findActiveSubscriptionIds();
       const now = new Date();
 
       for (const subscriptionId of subscriptionIds) {
         try {
-          await this.expireIfPastDue(subscriptionId, now);
+          await this.locks.run(`subscription:${subscriptionId}`, () => this.expireIfPastDue(subscriptionId, now));
         } catch (error) {
           this.logger.error(
             `Failed to check expiration for subscription ${subscriptionId}: ${error instanceof Error ? error.message : error}`,
@@ -213,13 +225,30 @@ export class BillingService implements OnModuleInit, OnModuleDestroy {
       return;
     }
 
-    const expired = await this.billingRepository.markExpired(latest.id);
+    let freePlan = latest.userRole
+      ? await this.planService.getFreePlan(latest.userRole)
+      : undefined;
+    if (freePlan) {
+      const userSnapshot = await this.billingRepository.findLatestByUserId(
+        latest.userId,
+        ACTIVE_SNAPSHOT_STATUSES,
+      );
+      if (userSnapshot?.id !== latest.id) freePlan = undefined;
+    }
+
+    const expired = freePlan
+      ? await this.billingRepository.markExpired(latest.id, true)
+      : await this.billingRepository.markExpired(latest.id);
     if (!expired) {
       return;
     }
 
     await this.evictCache(expired.id);
-    this.publishExpired(expired, now);
+    if (freePlan) {
+      await this.finishFreeFallback(expired, freePlan);
+    } else {
+      this.publishExpired(expired, now);
+    }
   }
 
   /**
@@ -280,6 +309,69 @@ export class BillingService implements OnModuleInit, OnModuleDestroy {
         billingState: cancelled.billingState,
       },
     });
+  }
+
+  private async finishFreeFallback(expired: Billing, freePlan?: Plan): Promise<void> {
+    if (!expired.subscriptionId || !expired.expAt) return;
+
+    const snapshot = await this.billingRepository.findLatestByUserId(
+      expired.userId,
+      ACTIVE_SNAPSHOT_STATUSES,
+    );
+    const sourceEventId = `free-fallback:${expired.id}`;
+    if (snapshot && snapshot.id !== expired.id && snapshot.sourceEventId !== sourceEventId) {
+      await this.billingRepository.completeFreeFallback(expired.id);
+      return;
+    }
+
+    let freeBilling = snapshot?.sourceEventId === sourceEventId ? snapshot : undefined;
+    if (!freeBilling) {
+      const plan = freePlan ?? await this.planService.getFreePlan(expired.userRole);
+      if (!plan) throw new Error('No eligible Free plan in the catalogue');
+      const previousFree = (await this.billingRepository.findByUserId(expired.userId)).find(
+        (row) =>
+          row.planId === plan.id &&
+          (row.status === 'PAID' || row.status === 'EXPIRED'),
+      );
+      const now = new Date();
+      const existingPeriod = previousFree?.expAt && Date.parse(previousFree.expAt) > now.getTime();
+      const expAt = existingPeriod
+        ? previousFree.expAt
+        : this.calculateExpiration(now, plan.billingCycle).toISOString();
+      freeBilling = await this.billingRepository.createFreeFallback(expired, {
+        subscriptionId: expired.subscriptionId,
+        userId: expired.userId,
+        userRole: expired.userRole,
+        planId: plan.id,
+        tier: plan.tier,
+        amount: 0,
+        currency: plan.currency ?? expired.currency,
+        tokenCredit: plan.tokenCredit ?? 0,
+        tokenBalance: existingPeriod ? (previousFree.tokenBalance ?? 0) : (plan.tokenCredit ?? 0),
+        expAt,
+        dueAt: expAt,
+        sourceEventId,
+        billingState: 'CREATE',
+      });
+    }
+
+    if (!freeBilling.planId || !freeBilling.expAt) throw new Error('Free billing has no plan or expiration');
+    await this.rabbitMQService.publishConfirmed('billing.subscription_expired', {
+      eventType: 'subscription.expired',
+      eventId: sourceEventId,
+      subscriptionId: expired.subscriptionId,
+      userId: expired.userId,
+      expiredAt: expired.expAt,
+      previousExpAt: expired.expAt,
+      freePlan: {
+        billingId: freeBilling.id,
+        planId: freeBilling.planId,
+        startAt: freeBilling.createdAt,
+        expAt: freeBilling.expAt,
+        tokenBalance: freeBilling.tokenBalance ?? 0,
+      },
+    } satisfies SubscriptionExpiredEvent);
+    await this.billingRepository.completeFreeFallback(expired.id);
   }
 
   private publishExpired(billing: Billing, expiredAt: Date): void {
@@ -488,7 +580,10 @@ export class BillingService implements OnModuleInit, OnModuleDestroy {
     snapshot: Billing,
     plan: Plan,
   ): BillingRequestResult {
-    const carryOverTokens = snapshot.tokenBalance ?? 0;
+    const carryOverTokens =
+      snapshot.tier === 'Free' && plan.tier !== 'Free'
+        ? 0
+        : (snapshot.tokenBalance ?? 0);
     const newPlanTokens = plan.tokenCredit ?? 0;
 
     return {
@@ -536,8 +631,11 @@ export class BillingService implements OnModuleInit, OnModuleDestroy {
           ACTIVE_SNAPSHOT_STATUSES,
         )
       : undefined;
-    const newTokenBalance =
-      (previous?.tokenBalance ?? 0) + (pending.tokenCredit ?? 0);
+    const carryOverTokens =
+      previous?.tier === 'Free' && pending.tier !== 'Free'
+        ? 0
+        : (previous?.tokenBalance ?? 0);
+    const newTokenBalance = carryOverTokens + (pending.tokenCredit ?? 0);
 
     const updated = await this.billingRepository.updateStatus(
       billingId,

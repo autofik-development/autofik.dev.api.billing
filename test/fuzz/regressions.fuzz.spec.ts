@@ -115,6 +115,24 @@ describe('regression: POST /billings input validation', () => {
     expect(res.status).toBe(400);
   });
 
+  it('requires the admin token before a billing status update', async () => {
+    const previous = process.env.MICROSERVICE_ADMIN_TOKEN;
+    process.env.MICROSERVICE_ADMIN_TOKEN = 'fuzz-admin-token';
+    try {
+      const id = '507f1f77bcf86cd799439011';
+      const missing = await http(app).patch(`/billings/${id}/status`).send({ status: 'PAID' });
+      expect(missing.status).toBe(401);
+
+      const allowed = await http(app).patch(`/billings/${id}/status`)
+        .set('microservice_admin_token', 'fuzz-admin-token')
+        .send({ status: 'PAID' });
+      expect(allowed.status).toBe(404);
+    } finally {
+      if (previous === undefined) delete process.env.MICROSERVICE_ADMIN_TOKEN;
+      else process.env.MICROSERVICE_ADMIN_TOKEN = previous;
+    }
+  });
+
   // Before: any string (even "BANANA", "") was written to the billing.
   it.each(['BANANA', '', 'paid', null, 5, ['PAID']])(
     'PATCH status refuses %j',
@@ -247,6 +265,94 @@ const seedFreshEvent = async () => {
 };
 
 describe('regression: expiry job', () => {
+  it('parks the Free balance during a paid upgrade and restores it on expiry', async () => {
+    const world = createWorld();
+    try {
+      const owner = '00000000-0000-4000-8000-000000000009';
+      world.planApi.respondWithPlans([
+        makeCatalogPlan({ id: 'garage-free', tier: 'Free', price: 0, tokenCredit: 100, userRole: 'GARAGE' }),
+        makeCatalogPlan({ id: 'garage-pro', tier: 'Pro', price: 20, tokenCredit: 300, userRole: 'GARAGE' }),
+      ]);
+      await seedSubscription(world, {
+        subscriptionId: SUB,
+        userId: owner,
+        userRole: 'garage',
+        planId: 'garage-free',
+        tier: 'Free',
+        amount: 0,
+        tokensGranted: 25,
+      });
+      const upgrade = await world.billingService.requestPlanChange(owner, 'garage', SUB, 'garage-pro');
+      expect(upgrade.breakdown).toMatchObject({ carryOverTokens: 0, projectedTotalTokens: 300 });
+      await world.paymentService.submitPayment(owner, { billingId: upgrade.billing.id, transactionHash: 'upgrade-paid' });
+      const approved = await world.billingService.approveRequest(upgrade.billing.id, 'admin');
+      expect(approved.tokenBalance).toBe(300);
+
+      const paid = world.billingCol.docs.get(approved.id);
+      if (!paid) throw new Error('Expected the paid upgrade');
+      paid.expAt = new Date(Date.now() - 1000);
+      const job = world.billingService as unknown as { checkExpirations(): Promise<void> };
+      await job.checkExpirations();
+      await expect(world.billingService.getCurrentSubscription(owner, SUB))
+        .resolves.toMatchObject({ tier: 'Free', tokenBalance: 25 });
+    } finally {
+      world.dispose();
+    }
+  });
+
+  it.each([true, false])('uses the correct Free balance after paid expiry (open Free period: %s)', async (openFreePeriod) => {
+    const world = createWorld();
+    try {
+      const owner = '00000000-0000-4000-8000-000000000008';
+      world.planApi.respondWithPlans([
+        makeCatalogPlan({ id: 'garage-free', tier: 'Free', price: 0, tokenCredit: 100, billingCycle: 'YEARLY', userRole: 'GARAGE' }),
+      ]);
+      const now = Date.now();
+      await seedSubscription(world, {
+        subscriptionId: SUB,
+        userId: owner,
+        userRole: 'garage',
+        planId: 'garage-free',
+        tier: 'Free',
+        amount: 0,
+        tokensGranted: 0,
+        startAt: new Date(now - 65 * DAY_MS).toISOString(),
+        expAt: new Date(now + (openFreePeriod ? 30 : -2) * DAY_MS).toISOString(),
+      });
+      await seedSubscription(world, {
+        subscriptionId: SUB,
+        userId: owner,
+        userRole: 'garage',
+        planId: 'garage-pro',
+        tier: 'Pro',
+        startAt: new Date(now - DAY_MS).toISOString(),
+        expAt: new Date(now - 1000).toISOString(),
+      });
+      const job = world.billingService as unknown as { checkExpirations(): Promise<void> };
+      world.rabbit.failPublish = openFreePeriod;
+      await job.checkExpirations();
+      world.rabbit.failPublish = false;
+      await job.checkExpirations();
+      await job.checkExpirations();
+
+      await expect(world.billingService.getCurrentSubscription(owner, SUB)).resolves.toMatchObject({
+        planId: 'garage-free',
+        tier: 'Free',
+        status: 'PAID',
+        state: 'ACTIVE',
+        tokenBalance: openFreePeriod ? 0 : 100,
+      });
+      const events = world.rabbit.byKey('billing.subscription_expired');
+      expect(events).toHaveLength(1);
+      expect(events[0].payload).toMatchObject({
+        freePlan: { planId: 'garage-free', tokenBalance: openFreePeriod ? 0 : 100 },
+      });
+      expect(billingRows(world)).toHaveLength(3);
+    } finally {
+      world.dispose();
+    }
+  });
+
   // Before: renew+approve leaves the old PAID row behind; after the current row expired, the next
   // tick expired the old row too and published a SECOND subscription_expired for the same subscription.
   it('publishes one expiry per subscription even though a superseded PAID row is left behind', async () => {

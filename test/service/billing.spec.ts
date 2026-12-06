@@ -51,6 +51,7 @@ describe('BillingService', () => {
       findLatestBySubscriptionId: jest.fn(),
       findActiveSubscriptionIds: jest.fn(),
       markExpired: jest.fn(),
+      findPendingFreeFallbacks: jest.fn().mockResolvedValue([]),
       findPendingRequestBySubscriptionId: jest.fn(),
       reject: jest.fn(),
       findById: jest.fn(),
@@ -75,6 +76,7 @@ describe('BillingService', () => {
 
     planService = {
       getPlan: jest.fn(),
+      getFreePlan: jest.fn().mockResolvedValue(undefined),
     } as unknown as jest.Mocked<PlanService>;
 
     paymentService = {

@@ -22,6 +22,7 @@ export class RabbitMQService implements OnModuleInit, OnModuleDestroy {
   private readonly config = rabbitmqConfig();
   private connection?: amqplib.ChannelModel;
   private channel?: amqplib.Channel;
+  private publisher?: amqplib.ConfirmChannel;
 
   async onModuleInit(): Promise<void> {
     this.connection = await amqplib.connect(this.config.uri);
@@ -37,14 +38,40 @@ export class RabbitMQService implements OnModuleInit, OnModuleDestroy {
       durable: true,
     });
 
+    this.publisher = await this.connection.createConfirmChannel();
+    this.publisher.on('error', (error: Error) =>
+      this.logger.error(`RabbitMQ publisher error: ${error.message}`),
+    );
+
     this.logger.log(
       `Connected to RabbitMQ (exchange: ${this.config.exchange})`,
     );
   }
 
   async onModuleDestroy(): Promise<void> {
+    await this.publisher?.close();
     await this.channel?.close();
     await this.connection?.close();
+  }
+
+  async publishConfirmed(routingKey: string, payload: unknown): Promise<void> {
+    const publisher = this.publisher;
+    if (!publisher) {
+      throw new Error('RabbitMQ publisher is not initialized');
+    }
+
+    await new Promise<void>((resolve, reject) => {
+      publisher.publish(
+        this.config.exchange,
+        routingKey,
+        Buffer.from(JSON.stringify(payload)),
+        { contentType: 'application/json', persistent: true },
+        (error) => {
+          if (error) reject(error);
+          else resolve();
+        },
+      );
+    });
   }
 
   publish(routingKey: string, payload: unknown): void {
