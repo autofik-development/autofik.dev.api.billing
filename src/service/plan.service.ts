@@ -74,6 +74,8 @@ type CatalogPlan = {
   role?: string;
   tokenCredit?: number;
   yearly_tokens?: number;
+  is_active?: boolean;
+  isActive?: boolean;
   qrImage?: string;
   qr_image?: string | null;
   deepLink?: string;
@@ -171,6 +173,25 @@ export class PlanService implements OnModuleInit, OnModuleDestroy {
       throw new ForbiddenException('Plan is not available for this user role');
     }
 
+    return plan;
+  }
+
+  async getFreePlan(userRole: UserRole): Promise<Plan | undefined> {
+    const plans = (await this.getCatalogPlans())
+      .filter((candidate) => candidate.is_active !== false && candidate.isActive !== false)
+      .map((candidate) => this.toPlan(candidate))
+      .filter(
+        (plan) =>
+          plan.tier === 'Free' &&
+          plan.price === 0 &&
+          plan.userRole &&
+          planRoleMatches(plan.userRole, userRole),
+      );
+    if (plans.length > 1) {
+      throw new ServiceUnavailableException('Multiple eligible Free plans are configured');
+    }
+    const [plan] = plans;
+    if (plan) this.assertUsablePlan(plan);
     return plan;
   }
 

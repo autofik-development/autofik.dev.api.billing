@@ -88,6 +88,7 @@ export class AppModule implements NestModule {
 
     consumer.apply(AdminTokenMiddleware).forRoutes(
       { path: 'billings', method: RequestMethod.GET },
+      { path: 'billings/:billingId/status', method: RequestMethod.PATCH },
       AdminBillingController,
       AdminTokenAttemptController,
     );

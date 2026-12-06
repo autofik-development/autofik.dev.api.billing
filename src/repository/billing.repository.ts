@@ -1,4 +1,5 @@
 import { Injectable } from '@nestjs/common';
+import { createHash } from 'crypto';
 import { InjectRepository } from '@nestjs/typeorm';
 import { ObjectId } from 'mongodb';
 import { MongoRepository } from 'typeorm';
@@ -178,14 +179,52 @@ export class BillingRepository {
     return Array.from(ids);
   }
 
-  async markExpired(id: string): Promise<Billing | undefined> {
+  async markExpired(id: string, freeFallbackPending = false): Promise<Billing | undefined> {
     const updated = await this.billingRepository.findOneAndUpdate(
       { _id: new ObjectId(id), status: 'PAID' },
-      { $set: { status: 'EXPIRED', updatedAt: new Date() } },
+      { $set: { status: 'EXPIRED', updatedAt: new Date(), ...(freeFallbackPending && { freeFallbackPending }) } },
       { returnDocument: 'after' },
     );
 
     return updated ? this.findById(id) : undefined;
+  }
+
+  async findPendingFreeFallbacks(): Promise<Billing[]> {
+    const rows = await this.billingRepository.find({ where: { freeFallbackPending: true } });
+    return rows.map((row) => this.toBilling(row));
+  }
+
+  async completeFreeFallback(id: string): Promise<void> {
+    await this.billingRepository.findOneAndUpdate(
+      { _id: new ObjectId(id), freeFallbackPending: true },
+      { $set: { freeFallbackPending: false } },
+    );
+  }
+
+  async createFreeFallback(expired: Billing, input: CreateBillingInput): Promise<Billing> {
+    const id = new ObjectId(createHash('sha256').update(`free-fallback:${expired.id}`).digest('hex').slice(0, 24));
+    const existing = await this.findById(id.toHexString());
+    if (existing) return existing;
+
+    const now = new Date(Math.max(Date.now(), Date.parse(expired.createdAt) + 1));
+    try {
+      await this.billingRepository.insertOne({
+        _id: id,
+        ...input,
+        status: 'PAID',
+        expAt: input.expAt ? new Date(input.expAt) : undefined,
+        dueAt: input.dueAt ? toUtcMidnight(new Date(input.dueAt)) : undefined,
+        createdAt: now,
+        updatedAt: now,
+      });
+    } catch (error) {
+      if (typeof error !== 'object' || error === null || !('code' in error) || error.code !== 11000) {
+        throw error;
+      }
+    }
+    const current = await this.findById(id.toHexString());
+    if (!current) throw new Error('Free fallback billing was not saved');
+    return current;
   }
 
   async findPendingRequestBySubscriptionId(

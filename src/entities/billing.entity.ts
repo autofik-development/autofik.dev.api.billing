@@ -88,6 +88,9 @@ export class BillingEntity {
   @Column({ nullable: true })
   cancellationReason?: string;
 
+  @Column({ nullable: true })
+  freeFallbackPending?: boolean;
+
   @CreateDateColumn()
   createdAt!: Date;
 

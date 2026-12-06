@@ -150,6 +150,17 @@ export class FakeMongoCollection<T extends Doc> {
     return { ...entity };
   }
 
+  async insertOne({ _id, ...fields }: Record<string, unknown>): Promise<void> {
+    await this.scheduler.tick();
+    this.throwIfFailing();
+    const id = _id as ObjectId;
+    if (this.docs.has(id.toHexString())) {
+      throw Object.assign(new Error('Duplicate _id'), { code: 11000 });
+    }
+    this.docs.set(id.toHexString(), { ...fields, id } as unknown as T);
+    this.saveCount += 1;
+  }
+
   async find(options?: { where?: Record<string, unknown> }): Promise<T[]> {
     this.queryCount += 1;
     await this.scheduler.tick();
@@ -341,6 +352,10 @@ export class FakeRabbit {
   failPublish = false;
   private handler?: (payload: unknown) => Promise<void> | void;
   subscription?: { queue: string; routingKey: string };
+
+  async publishConfirmed(routingKey: string, payload: unknown): Promise<void> {
+    this.publish(routingKey, payload);
+  }
 
   publish(routingKey: string, payload: unknown): void {
     if (this.failPublish) {
