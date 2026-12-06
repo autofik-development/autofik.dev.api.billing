@@ -378,7 +378,7 @@ describe('BillingService', () => {
   describe('requestPlanChange', () => {
     it('creates a PLAN_CHANGE request for a different plan', async () => {
       billingRepository.findLatestBySubscriptionId.mockResolvedValue(
-        baseBilling,
+        { ...baseBilling, expAt: '2027-12-06T13:48:05.000Z' },
       );
       billingRepository.findPendingRequestBySubscriptionId.mockResolvedValue(
         undefined,
@@ -399,17 +399,19 @@ describe('BillingService', () => {
       };
       billingRepository.createRequest.mockResolvedValue(requestBilling);
 
+      jest.useFakeTimers({ now: new Date('2026-12-13T13:48:05.000Z') });
       const result = await service.requestPlanChange(
         'user-1',
         undefined,
         'sub-1',
         'plan-2',
-      );
+      ).finally(() => jest.useRealTimers());
 
       expect(billingRepository.createRequest).toHaveBeenCalledWith(
         expect.objectContaining({
           planId: 'plan-2',
           billingState: 'PLAN_CHANGE',
+          expAt: '2027-01-13T13:48:05.000Z',
         }),
       );
       expect(rabbitMQService.publish).toHaveBeenCalledWith(

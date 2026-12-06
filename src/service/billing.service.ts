@@ -463,11 +463,7 @@ export class BillingService implements OnModuleInit, OnModuleDestroy {
 
     const plan = await this.planService.getPlan(snapshot.planId);
 
-    const baseDate =
-      snapshot.expAt && new Date(snapshot.expAt).getTime() > Date.now()
-        ? new Date(snapshot.expAt)
-        : new Date();
-    const expAt = this.calculateExpiration(baseDate, plan.billingCycle);
+    const expAt = this.calculateExpiration(new Date(), plan.billingCycle);
 
     const billing = await this.saveRequestDraft({
       userId: snapshot.userId,
@@ -524,10 +520,7 @@ export class BillingService implements OnModuleInit, OnModuleDestroy {
       throw new BadRequestException('Subscription is already on this plan');
     }
 
-    const stillWithinCycle = new Date(snapshot.expAt).getTime() > Date.now();
-    const expAt = stillWithinCycle
-      ? new Date(snapshot.expAt)
-      : this.calculateExpiration(new Date(), plan.billingCycle);
+    const expAt = this.calculateExpiration(new Date(), plan.billingCycle);
 
     const billing = await this.saveRequestDraft({
       userId: snapshot.userId,
