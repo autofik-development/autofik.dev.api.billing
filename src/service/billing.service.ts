@@ -344,7 +344,7 @@ export class BillingService implements OnModuleInit, OnModuleDestroy {
         userRole: expired.userRole,
         planId: plan.id,
         tier: plan.tier,
-        amount: 0,
+        amount: plan.price,
         currency: plan.currency ?? expired.currency,
         tokenCredit: plan.tokenCredit ?? 0,
         tokenBalance: existingPeriod ? (previousFree.tokenBalance ?? 0) : (plan.tokenCredit ?? 0),
