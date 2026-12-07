@@ -202,7 +202,7 @@ export class BillingController {
     this.logger.log(`findOne start billingId=${billingId} userId=${user.id}`);
 
     try {
-      const billing = await this.billingService.findById(user.id, billingId);
+      const billing = await this.billingService.findDetail(user.id, billingId);
 
       this.logger.log(`findOne success billingId=${billingId}`);
 

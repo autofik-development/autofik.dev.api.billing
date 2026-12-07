@@ -895,6 +895,16 @@ export class BillingService implements OnModuleInit, OnModuleDestroy {
     return expAt;
   }
 
+  async findDetail(
+    userId: string,
+    id: string,
+  ): Promise<Billing & { transactionId: string | null }> {
+    const billing = await this.findById(userId, id);
+    const payment = await this.paymentService.findLatestForBilling(billing.id);
+
+    return { ...billing, transactionId: payment?.id ?? null };
+  }
+
   async findById(userId: string, id: string): Promise<Billing> {
     assertObjectId(id, 'billingId');
 
