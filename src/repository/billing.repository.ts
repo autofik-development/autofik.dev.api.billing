@@ -10,7 +10,7 @@ import {
   CreateBillingRequestInput,
 } from '../entities/billing.entity';
 import { BillingStatus } from '../enum';
-import { toIsoTimestamp, toUtcMidnight } from '../utils/response.util';
+import { toIsoTimestamp } from '../utils/response.util';
 
 @Injectable()
 export class BillingRepository {
@@ -31,7 +31,7 @@ export class BillingRepository {
       currency: input.currency,
       description: input.description,
       status: 'PENDING',
-      dueAt: input.dueAt ? toUtcMidnight(new Date(input.dueAt)) : undefined,
+      dueAt: input.dueAt ? new Date(input.dueAt) : undefined,
       billingPeriod: input.billingPeriod,
       sourceEventId: input.sourceEventId,
       tokenCredit: input.tokenCredit,
@@ -68,8 +68,8 @@ export class BillingRepository {
       currency: input.currency,
       description: input.description,
       status,
-      dueAt: input.dueAt ? toUtcMidnight(new Date(input.dueAt)) : undefined,
-      paidAt: status === 'PAID' ? toUtcMidnight(new Date()) : undefined,
+      dueAt: input.dueAt ? new Date(input.dueAt) : undefined,
+      paidAt: status === 'PAID' ? new Date() : undefined,
       billingPeriod: input.billingPeriod,
       sourceEventId: input.sourceEventId,
       tokenCredit: input.tokenCredit,
@@ -133,7 +133,7 @@ export class BillingRepository {
       expAt: new Date(input.expAt),
       amount: input.amount,
       currency: input.currency,
-      dueAt: toUtcMidnight(new Date(input.expAt)),
+      dueAt: new Date(input.expAt),
       billingState: input.billingState,
     };
   }
@@ -213,7 +213,7 @@ export class BillingRepository {
         ...input,
         status: 'PAID',
         expAt: input.expAt ? new Date(input.expAt) : undefined,
-        dueAt: input.dueAt ? toUtcMidnight(new Date(input.dueAt)) : undefined,
+        dueAt: input.dueAt ? new Date(input.dueAt) : undefined,
         createdAt: now,
         updatedAt: now,
       });
@@ -415,7 +415,7 @@ export class BillingRepository {
 
     const updated = this.billingRepository.merge(billing, {
       status,
-      paidAt: status === 'PAID' ? toUtcMidnight(new Date()) : billing.paidAt,
+      paidAt: status === 'PAID' ? new Date() : billing.paidAt,
       tokenBalance: tokenBalance ?? billing.tokenBalance,
     });
 

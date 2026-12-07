@@ -8,7 +8,7 @@ import {
   PaymentTransactionEntity,
 } from '../entities/payment.entity';
 import { PaymentStatus } from '../enum';
-import { toIsoTimestamp, toUtcMidnight } from '../utils/response.util';
+import { toIsoTimestamp } from '../utils/response.util';
 
 export interface CreatePaymentRecordInput {
   billingId: string;
@@ -42,7 +42,7 @@ export class PaymentRepository {
       receiptUrl: input.receiptUrl,
       receiptKey: input.receiptKey,
       status: input.status,
-      paidAt: input.status === 'SUCCESS' ? toUtcMidnight(new Date()) : undefined,
+      paidAt: input.status === 'SUCCESS' ? new Date() : undefined,
     });
 
     const saved = await this.paymentRepository.save(payment);
@@ -78,7 +78,7 @@ export class PaymentRepository {
 
     const updated = this.paymentRepository.merge(payment, {
       status,
-      paidAt: toUtcMidnight(paidAt),
+      paidAt,
     });
     const saved = await this.paymentRepository.save(updated);
     return this.toPayment(saved);
