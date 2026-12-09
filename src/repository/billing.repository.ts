@@ -9,7 +9,7 @@ import {
   CreateBillingInput,
   CreateBillingRequestInput,
 } from '../entities/billing.entity';
-import { BillingStatus } from '../enum';
+import { BillingStatus, USABLE_BILLING_STATUSES } from '../enum';
 import { toIsoTimestamp } from '../utils/response.util';
 
 @Injectable()
@@ -166,7 +166,7 @@ export class BillingRepository {
   /** Distinct subscriptionIds that currently have at least one PAID billing row. */
   async findActiveSubscriptionIds(): Promise<string[]> {
     const billings = await this.billingRepository.find({
-      where: { status: 'PAID' },
+      where: { status: { $in: USABLE_BILLING_STATUSES } } as unknown as Partial<BillingEntity>,
     });
 
     const ids = new Set<string>();
@@ -180,13 +180,27 @@ export class BillingRepository {
   }
 
   async markExpired(id: string, freeFallbackPending = false): Promise<Billing | undefined> {
-    const updated = await this.billingRepository.findOneAndUpdate(
-      { _id: new ObjectId(id), status: 'PAID' },
-      { $set: { status: 'EXPIRED', updatedAt: new Date(), ...(freeFallbackPending && { freeFallbackPending }) } },
-      { returnDocument: 'after' },
-    );
+    const now = new Date();
+    for (const previousStatus of USABLE_BILLING_STATUSES) {
+      const updated = await this.billingRepository.findOneAndUpdate(
+        { _id: new ObjectId(id), status: previousStatus },
+        {
+          $set: {
+            status: 'EXPIRED',
+            previousStatus,
+            updatedAt: now,
+            ...(freeFallbackPending && { freeFallbackPending }),
+          },
+        },
+        { returnDocument: 'after' },
+      );
 
-    return updated ? this.findById(id) : undefined;
+      if (updated) {
+        return this.findById(id);
+      }
+    }
+
+    return undefined;
   }
 
   async findPendingFreeFallbacks(): Promise<Billing[]> {
@@ -211,7 +225,7 @@ export class BillingRepository {
       await this.billingRepository.insertOne({
         _id: id,
         ...input,
-        status: 'PAID',
+        status: 'FREE',
         expAt: input.expAt ? new Date(input.expAt) : undefined,
         dueAt: input.dueAt ? new Date(input.dueAt) : undefined,
         createdAt: now,
@@ -318,7 +332,7 @@ export class BillingRepository {
     const updated = await this.billingRepository.findOneAndUpdate(
       {
         _id: new ObjectId(id),
-        status: 'PAID',
+        status: { $in: USABLE_BILLING_STATUSES },
         cancelledAt: null,
         expAt: { $gt: now },
       },
@@ -379,7 +393,7 @@ export class BillingRepository {
     const updated = await this.billingRepository.findOneAndUpdate(
       {
         _id: new ObjectId(id),
-        status: 'PAID',
+        status: { $in: USABLE_BILLING_STATUSES },
         tokenBalance: { $gte: 1 },
         expAt: { $gt: now },
       },
@@ -438,6 +452,13 @@ export class BillingRepository {
       currency: billing.currency,
       description: billing.description,
       status: billing.status,
+      previousStatus:
+        billing.previousStatus ??
+        (billing.status === 'EXPIRED'
+          ? billing.paidAt && billing.amount > 0
+            ? 'PAID'
+            : 'FREE'
+          : undefined),
       dueAt: toIsoTimestamp(billing.dueAt),
       paidAt: toIsoTimestamp(billing.paidAt),
       billingPeriod: billing.billingPeriod,

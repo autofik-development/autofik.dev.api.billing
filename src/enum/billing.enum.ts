@@ -2,10 +2,13 @@ export type BillingStatus =
   | 'DRAFT'
   | 'PENDING'
   | 'PAID'
+  | 'FREE'
   | 'FAILED'
   | 'CANCELLED'
   | 'REFUNDED'
   | 'EXPIRED';
+
+export const USABLE_BILLING_STATUSES: readonly BillingStatus[] = ['PAID', 'FREE'];
 
 export type PlanTier =
   | 'Free'

@@ -22,7 +22,7 @@ import {
   SubscriptionExpiredEvent,
   SubscriptionRequestPendingEvent,
 } from '../entities/subscription-event.entity';
-import { BillingStatus, UserRole } from '../enum';
+import { BillingStatus, USABLE_BILLING_STATUSES, UserRole } from '../enum';
 import { BillingRepository } from '../repository/billing.repository';
 import {
   assertBillingStatus,
@@ -44,7 +44,7 @@ import { PaymentService } from './payment.service';
 const CACHE_TTL_SECONDS = 60;
 
 /** The latest PAID/EXPIRED row is a subscription's current plan snapshot. */
-export const ACTIVE_SNAPSHOT_STATUSES: BillingStatus[] = ['PAID', 'EXPIRED'];
+export const ACTIVE_SNAPSHOT_STATUSES: BillingStatus[] = [...USABLE_BILLING_STATUSES, 'EXPIRED'];
 
 // ObjectIds are valid in either hex case, so the key is normalised: otherwise
 // an uppercase id would write/evict a different entry than the lowercase one.
@@ -138,7 +138,7 @@ export class BillingService implements OnModuleInit, OnModuleDestroy {
         tokenBalance: event.tokensGranted,
         billingState: 'CREATE',
       },
-      'PAID',
+      event.tier.trim().toLowerCase() === 'free' && event.amount === 0 ? 'FREE' : 'PAID',
     );
 
     if (!billing) {
@@ -164,18 +164,6 @@ export class BillingService implements OnModuleInit, OnModuleDestroy {
 
     this.expiryCheckRunning = true;
     try {
-      for (const pending of await this.billingRepository.findPendingFreeFallbacks()) {
-        if (pending.subscriptionId) {
-          try {
-            await this.locks.run(`subscription:${pending.subscriptionId}`, () =>
-              this.finishFreeFallback(pending),
-            );
-          } catch (error) {
-            this.logger.error(`Free fallback failed billingId=${pending.id}: ${errorMessage(error)}`);
-          }
-        }
-      }
-
       const subscriptionIds =
         await this.billingRepository.findActiveSubscriptionIds();
       const now = new Date();
@@ -202,7 +190,7 @@ export class BillingService implements OnModuleInit, OnModuleDestroy {
   ): Promise<void> {
     const latest = await this.billingRepository.findLatestBySubscriptionId(
       subscriptionId,
-      'PAID',
+      [...USABLE_BILLING_STATUSES],
     );
 
     if (
@@ -225,30 +213,13 @@ export class BillingService implements OnModuleInit, OnModuleDestroy {
       return;
     }
 
-    let freePlan = latest.userRole
-      ? await this.planService.getFreePlan(latest.userRole)
-      : undefined;
-    if (freePlan) {
-      const userSnapshot = await this.billingRepository.findLatestByUserId(
-        latest.userId,
-        ACTIVE_SNAPSHOT_STATUSES,
-      );
-      if (userSnapshot?.id !== latest.id) freePlan = undefined;
-    }
-
-    const expired = freePlan
-      ? await this.billingRepository.markExpired(latest.id, true)
-      : await this.billingRepository.markExpired(latest.id);
+    const expired = await this.billingRepository.markExpired(latest.id);
     if (!expired) {
       return;
     }
 
     await this.evictCache(expired.id);
-    if (freePlan) {
-      await this.finishFreeFallback(expired, freePlan);
-    } else {
-      this.publishExpired(expired, now);
-    }
+    this.publishExpired(expired, now);
   }
 
   /**
@@ -331,7 +302,7 @@ export class BillingService implements OnModuleInit, OnModuleDestroy {
       const previousFree = (await this.billingRepository.findByUserId(expired.userId)).find(
         (row) =>
           row.planId === plan.id &&
-          (row.status === 'PAID' || row.status === 'EXPIRED'),
+          ACTIVE_SNAPSHOT_STATUSES.includes(row.status),
       );
       const now = new Date();
       const existingPeriod = previousFree?.expAt && Date.parse(previousFree.expAt) > now.getTime();
@@ -632,7 +603,7 @@ export class BillingService implements OnModuleInit, OnModuleDestroy {
 
     const updated = await this.billingRepository.updateStatus(
       billingId,
-      'PAID',
+      pending.tier === 'Free' && pending.amount === 0 ? 'FREE' : 'PAID',
       newTokenBalance,
     );
     if (!updated) {
@@ -728,7 +699,7 @@ export class BillingService implements OnModuleInit, OnModuleDestroy {
       throw new BadRequestException('Subscription is already cancelled');
     }
 
-    if (snapshot.status !== 'PAID' || !snapshot.expAt || Date.parse(snapshot.expAt) <= Date.now()) {
+    if (!USABLE_BILLING_STATUSES.includes(snapshot.status) || !snapshot.expAt || Date.parse(snapshot.expAt) <= Date.now()) {
       throw new BadRequestException('Subscription is no longer active');
     }
 

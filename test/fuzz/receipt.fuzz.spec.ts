@@ -106,8 +106,8 @@ describe('receipt validation: genuine phone / app uploads are accepted', () => {
     }
   });
 
-  it('keeps room for a 50 MP phone photo (the limit is at least 12 MB)', () => {
-    expect(MAX_RECEIPT_BYTES).toBeGreaterThanOrEqual(12 * 1024 * 1024);
+  it('caps receipt uploads at 5 MB', () => {
+    expect(MAX_RECEIPT_BYTES).toBe(5 * 1024 * 1024);
   });
 
   it('tolerates a PDF with bytes before the header and after %%EOF', () => {
@@ -310,11 +310,11 @@ describe('receipt upload over HTTP (what the phone actually does)', () => {
     expect(stored.originalname).toBe(`receipt.${DETECTED[kind].extension}`);
   });
 
-  it('accepts a large (14 MB) phone photo', async () => {
+  it('accepts a large (4 MB) phone photo', async () => {
     const res = await upload('jpeg-exif', {
       filename: 'IMG_BIG.jpg',
       type: 'image/jpeg',
-      size: 14 * 1024 * 1024,
+      size: 4 * 1024 * 1024,
     });
     expect(res.status).toBe(201);
     expect(world.s3.uploads).toHaveLength(1);

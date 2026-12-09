@@ -887,7 +887,7 @@ describe('BillingService', () => {
       // sub-1 still got checked despite sub-broken throwing first.
       expect(billingRepository.findLatestBySubscriptionId).toHaveBeenCalledWith(
         'sub-1',
-        'PAID',
+        ['PAID', 'FREE'],
       );
       errorSpy.mockRestore();
     });

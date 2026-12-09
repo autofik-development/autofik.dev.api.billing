@@ -56,6 +56,9 @@ export class BillingEntity {
   status!: BillingStatus;
 
   @Column({ nullable: true })
+  previousStatus?: BillingStatus;
+
+  @Column({ nullable: true })
   dueAt?: Date;
 
   @Column({ nullable: true })
@@ -112,6 +115,7 @@ export interface Billing {
   currency: string;
   description?: string;
   status: BillingStatus;
+  previousStatus?: BillingStatus;
   dueAt?: string;
   paidAt?: string;
   billingPeriod?: string;
@@ -171,6 +175,7 @@ export interface SubscriptionSummary {
   price: number;
   currency: string;
   status: BillingStatus;
+  previousStatus?: BillingStatus;
   state: 'ACTIVE' | 'EXPIRED' | 'CANCELLED';
   tokenBalance: number;
   expAt?: string;
