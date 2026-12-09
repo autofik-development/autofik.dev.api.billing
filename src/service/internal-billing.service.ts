@@ -102,7 +102,10 @@ export class InternalBillingService {
       userRole,
       tokenBalance,
       expired,
-      canUse: USABLE_BILLING_STATUSES.includes(snapshot.status) && !expired && tokenBalance >= 1,
+      canUse:
+        USABLE_BILLING_STATUSES.includes(snapshot.status) &&
+        !expired &&
+        (this.isUnlimited(snapshot) || tokenBalance >= 1),
     };
   }
 
@@ -164,7 +167,9 @@ export class InternalBillingService {
           : 'Token consumed successfully',
         balanceBefore: consumption.alreadyProcessed
           ? undefined
-          : consumption.tokenBalance + 1,
+          : consumption.consumed === 0
+            ? consumption.tokenBalance
+            : consumption.tokenBalance + 1,
         balanceAfter: consumption.tokenBalance,
       });
       return consumption;
@@ -210,6 +215,31 @@ export class InternalBillingService {
         return this.replay(winner, userId, userRole);
       }
       throw new ConflictException('requestId is already being processed');
+    }
+
+    if (this.isUnlimited(snapshot)) {
+      const balanceAfter = snapshot.tokenBalance ?? 0;
+      const usage = await this.tokenUsageRepository.complete(
+        reservation.id,
+        balanceAfter,
+        balanceAfter,
+        now,
+      );
+
+      this.logger.log(
+        `unlimited plan usage userId=${userId} billingId=${snapshot.id} requestId=${requestId} userRole=${userRole}`,
+      );
+
+      return {
+        userId,
+        billingId: snapshot.id,
+        userRole,
+        requestId,
+        consumed: 0,
+        tokenBalance: balanceAfter,
+        consumedAt: usage?.consumedAt ?? now.toISOString(),
+        alreadyProcessed: false,
+      };
     }
 
     const balanceAfter = await this.billingRepository.consumeOneToken(
@@ -268,7 +298,7 @@ export class InternalBillingService {
       billingId: usage.billingId,
       userRole,
       requestId: usage.requestId,
-      consumed: 1,
+      consumed: usage.balanceBefore === usage.balanceAfter ? 0 : 1,
       tokenBalance: usage.balanceAfter,
       consumedAt: usage.consumedAt ?? usage.createdAt,
       alreadyProcessed: true,
@@ -285,9 +315,13 @@ export class InternalBillingService {
     if (!USABLE_BILLING_STATUSES.includes(snapshot.status) || this.isExpired(snapshot, now)) {
       throw new ForbiddenException('Plan has expired');
     }
-    if ((snapshot.tokenBalance ?? 0) < 1) {
+    if (!this.isUnlimited(snapshot) && (snapshot.tokenBalance ?? 0) < 1) {
       throw new ConflictException('No tokens left');
     }
+  }
+
+  private isUnlimited(billing: Billing): boolean {
+    return Boolean(billing.isUnlimited || billing.tier === 'Unlimited');
   }
 
   /** The customer's current plan: their latest PAID/EXPIRED billing. */

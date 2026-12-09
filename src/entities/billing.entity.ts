@@ -41,6 +41,9 @@ export class BillingEntity {
   tokenBalance?: number;
 
   @Column({ nullable: true })
+  isUnlimited?: boolean;
+
+  @Column({ nullable: true })
   expAt?: Date;
 
   @Column()
@@ -110,6 +113,7 @@ export interface Billing {
   tier?: string;
   tokenCredit?: number;
   tokenBalance?: number;
+  isUnlimited?: boolean;
   expAt?: string;
   amount: number;
   currency: string;
@@ -136,6 +140,7 @@ export interface CreateBillingInput {
   tier?: string;
   tokenCredit?: number;
   tokenBalance?: number;
+  isUnlimited?: boolean;
   expAt?: string;
   amount: number;
   currency: string;
@@ -189,6 +194,7 @@ export interface CreateBillingRequestInput {
   tier: string;
   tokenCredit?: number;
   expAt: string;
+  isUnlimited?: boolean;
   amount: number;
   currency: string;
   billingState: BillingRequestType;

@@ -14,6 +14,7 @@ export interface Plan {
   price: number;
   currency?: string;
   tokenCredit?: number;
+  isUnlimited?: boolean;
   billingCycle: BillingCycle;
   qrImage?: string;
   deepLink?: string;

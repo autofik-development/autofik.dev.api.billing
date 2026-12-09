@@ -74,6 +74,8 @@ type CatalogPlan = {
   role?: string;
   tokenCredit?: number;
   yearly_tokens?: number;
+  isUnlimited?: boolean;
+  is_unlimited?: boolean;
   is_active?: boolean;
   isActive?: boolean;
   qrImage?: string;
@@ -391,23 +393,39 @@ export class PlanService implements OnModuleInit, OnModuleDestroy {
 
   private toPlan(plan: CatalogPlan): Plan {
     const metadata = plan.metadata ?? {};
+    const tier = this.toTier(plan.tier ?? metadata.tier, plan.key);
+    const price = Number(plan.price ?? 0);
+    const tokenCredit = this.toOptionalNumber(
+      plan.tokenCredit ??
+        metadata.token_credit ??
+        metadata.tokenCredit ??
+        plan.yearly_tokens,
+    );
+    const explicitUnlimited =
+      plan.isUnlimited ??
+      plan.is_unlimited ??
+      metadata.isUnlimited ??
+      metadata.is_unlimited ??
+      metadata.unlimited;
+    const isUnlimited =
+      explicitUnlimited === true ||
+      tier === 'Unlimited' ||
+      (tier !== 'Free' &&
+        price > 0 &&
+        (tokenCredit === undefined || tokenCredit === 0));
 
     return {
       id: plan.id,
       name: plan.name,
       description: plan.description,
-      tier: this.toTier(plan.tier ?? metadata.tier, plan.key),
+      tier,
       userRole: this.toUserRole(
         plan.userRole ?? plan.role ?? metadata.user_role ?? metadata.userRole,
       ),
-      price: Number(plan.price ?? 0),
+      price,
       currency: this.toCurrency(plan.currency ?? plan.currency_code),
-      tokenCredit: this.toOptionalNumber(
-        plan.tokenCredit ??
-          metadata.token_credit ??
-          metadata.tokenCredit ??
-          plan.yearly_tokens,
-      ),
+      tokenCredit,
+      ...(isUnlimited ? { isUnlimited: true } : {}),
       billingCycle: this.toBillingCycle(
         plan.billingCycle ?? metadata.billing_cycle ?? metadata.billingCycle,
         plan.billing_cycle,

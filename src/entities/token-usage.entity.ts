@@ -85,7 +85,7 @@ export interface TokenConsumption {
   billingId: string;
   userRole?: string;
   requestId: string;
-  consumed: 1;
+  consumed: 0 | 1;
   tokenBalance: number;
   consumedAt: string;
   alreadyProcessed: boolean;
@@ -100,7 +100,7 @@ export interface TokensConsumedEvent {
   billingId: string;
   userRole?: string;
   requestId: string;
-  consumed: 1;
+  consumed: 0 | 1;
   /** Absolute balance after the cut, as approve/renew events carry it. */
   tokenBalance: number;
   consumedAt: string;

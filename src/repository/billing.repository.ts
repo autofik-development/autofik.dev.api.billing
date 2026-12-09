@@ -74,6 +74,7 @@ export class BillingRepository {
       sourceEventId: input.sourceEventId,
       tokenCredit: input.tokenCredit,
       tokenBalance: input.tokenBalance,
+      ...(input.isUnlimited ? { isUnlimited: true } : {}),
       billingState: input.billingState,
     });
 
@@ -130,6 +131,7 @@ export class BillingRepository {
       planId: input.planId,
       tier: input.tier,
       tokenCredit: input.tokenCredit ?? 0,
+      ...(input.isUnlimited ? { isUnlimited: true } : {}),
       expAt: new Date(input.expAt),
       amount: input.amount,
       currency: input.currency,
@@ -447,6 +449,7 @@ export class BillingRepository {
       tier: billing.tier,
       tokenCredit: billing.tokenCredit,
       tokenBalance: billing.tokenBalance,
+      ...(billing.isUnlimited || billing.tier === 'Unlimited' ? { isUnlimited: true } : {}),
       expAt: this.toOptionalISOString(billing.expAt),
       amount: billing.amount,
       currency: billing.currency,

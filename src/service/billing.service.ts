@@ -136,6 +136,7 @@ export class BillingService implements OnModuleInit, OnModuleDestroy {
         sourceEventId: event.eventId,
         tokenCredit: event.tokensGranted,
         tokenBalance: event.tokensGranted,
+        isUnlimited: event.tier.trim().toLowerCase() === 'unlimited',
         billingState: 'CREATE',
       },
       event.tier.trim().toLowerCase() === 'free' && event.amount === 0 ? 'FREE' : 'PAID',
@@ -442,6 +443,7 @@ export class BillingService implements OnModuleInit, OnModuleDestroy {
       planId: plan.id,
       tier: plan.tier,
       tokenCredit: plan.tokenCredit,
+      isUnlimited: plan.isUnlimited,
       expAt: expAt.toISOString(),
       amount: plan.price,
       currency: plan.currency ?? snapshot.currency,
@@ -499,6 +501,7 @@ export class BillingService implements OnModuleInit, OnModuleDestroy {
       planId: plan.id,
       tier: plan.tier,
       tokenCredit: plan.tokenCredit,
+      isUnlimited: plan.isUnlimited,
       expAt: expAt.toISOString(),
       amount: plan.price,
       currency: plan.currency ?? snapshot.currency,
@@ -545,7 +548,9 @@ export class BillingService implements OnModuleInit, OnModuleDestroy {
     plan: Plan,
   ): BillingRequestResult {
     const carryOverTokens =
-      snapshot.tier === 'Free' && plan.tier !== 'Free'
+      (snapshot.tier === 'Free' && plan.tier !== 'Free') ||
+      snapshot.isUnlimited ||
+      plan.isUnlimited
         ? 0
         : (snapshot.tokenBalance ?? 0);
     const newPlanTokens = plan.tokenCredit ?? 0;
@@ -596,7 +601,9 @@ export class BillingService implements OnModuleInit, OnModuleDestroy {
         )
       : undefined;
     const carryOverTokens =
-      previous?.tier === 'Free' && pending.tier !== 'Free'
+      (previous?.tier === 'Free' && pending.tier !== 'Free') ||
+      previous?.isUnlimited ||
+      pending.isUnlimited
         ? 0
         : (previous?.tokenBalance ?? 0);
     const newTokenBalance = carryOverTokens + (pending.tokenCredit ?? 0);
