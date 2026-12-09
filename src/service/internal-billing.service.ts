@@ -9,6 +9,7 @@ import {
 } from '@nestjs/common';
 import { randomUUID } from 'crypto';
 import { Billing } from '../entities/billing.entity';
+import { USABLE_BILLING_STATUSES } from '../enum';
 import {
   NewTokenAttempt,
   TokenAttemptPage,
@@ -101,7 +102,7 @@ export class InternalBillingService {
       userRole,
       tokenBalance,
       expired,
-      canUse: snapshot.status === 'PAID' && !expired && tokenBalance >= 1,
+      canUse: USABLE_BILLING_STATUSES.includes(snapshot.status) && !expired && tokenBalance >= 1,
     };
   }
 
@@ -281,7 +282,7 @@ export class InternalBillingService {
     if (!snapshot) {
       throw new NotFoundException('No active billing for this user');
     }
-    if (snapshot.status !== 'PAID' || this.isExpired(snapshot, now)) {
+    if (!USABLE_BILLING_STATUSES.includes(snapshot.status) || this.isExpired(snapshot, now)) {
       throw new ForbiddenException('Plan has expired');
     }
     if ((snapshot.tokenBalance ?? 0) < 1) {

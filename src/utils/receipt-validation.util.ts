@@ -3,10 +3,9 @@ import type { UploadableFile } from './s3.service';
 
 /**
  * Largest receipt accepted. Also enforced by the multer interceptor so an
- * oversized upload is cut off before it is buffered in memory. Sized for phone
- * cameras: a 12 MP JPEG is 3-8 MB, a 48/50 MP HEIC or JPEG can reach ~12 MB.
+ * oversized upload is cut off before it is buffered in memory.
  */
-export const MAX_RECEIPT_BYTES = 15 * 1024 * 1024;
+export const MAX_RECEIPT_BYTES = 5 * 1024 * 1024;
 
 export interface ValidatedReceipt {
   /** Type detected from the file content (never the client's claim). */

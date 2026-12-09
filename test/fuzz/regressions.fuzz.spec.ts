@@ -294,7 +294,7 @@ describe('regression: expiry job', () => {
       const job = world.billingService as unknown as { checkExpirations(): Promise<void> };
       await job.checkExpirations();
       await expect(world.billingService.getCurrentSubscription(owner, SUB))
-        .resolves.toMatchObject({ tier: 'Free', tokenBalance: 25 });
+        .resolves.toMatchObject({ tier: 'Free', status: 'FREE', tokenBalance: 25 });
     } finally {
       world.dispose();
     }
@@ -338,7 +338,7 @@ describe('regression: expiry job', () => {
       await expect(world.billingService.getCurrentSubscription(owner, SUB)).resolves.toMatchObject({
         planId: 'garage-free',
         tier: 'Free',
-        status: 'PAID',
+        status: 'FREE',
         state: 'ACTIVE',
         tokenBalance: openFreePeriod ? 0 : 100,
       });

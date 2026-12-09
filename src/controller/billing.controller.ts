@@ -59,7 +59,7 @@ const SUBSCRIPTION_SUMMARY_SCHEMA = envelope({
     tier: { type: 'string', example: 'Starter' },
     status: {
       type: 'string',
-      enum: ['PENDING', 'PAID', 'FAILED', 'CANCELLED', 'REFUNDED', 'EXPIRED'],
+      enum: ['PENDING', 'PAID', 'FREE', 'FAILED', 'CANCELLED', 'REFUNDED', 'EXPIRED'],
     },
     tokenBalance: { type: 'number', example: 120 },
     expAt: { type: 'string', format: 'date-time' },
