@@ -39,6 +39,10 @@ export class S3Service {
       throw new BadRequestException('AWS_S3_BUCKET is required');
     }
 
+    if (!this.config.region) {
+      throw new Error('S3_REGION is required to upload payment receipts');
+    }
+
     const key = this.buildReceiptKey(file.originalname);
 
     try {

@@ -425,6 +425,17 @@ export class BillingService implements OnModuleInit, OnModuleDestroy {
     subscriptionId: string,
   ): Promise<BillingRequestResult> {
     const snapshot = await this.getActiveSnapshot(userId, subscriptionId);
+    if (snapshot.cancelledAt) {
+      throw new BadRequestException(
+        'Cancelled subscriptions cannot be renewed. Use change-plan to switch plans.',
+      );
+    }
+    if (snapshot.status === 'FREE' || snapshot.tier?.trim().toLowerCase() === 'free') {
+      throw new BadRequestException(
+        'Free subscriptions cannot be renewed. Use change-plan to switch plans.',
+      );
+    }
+
     await this.assertNoPendingRequest(subscriptionId);
 
     if (!snapshot.planId) {
