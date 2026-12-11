@@ -9,7 +9,7 @@ export interface S3Config {
 }
 
 export const s3Config = (): S3Config => ({
-  region: process.env.S3_REGION ?? 'us-west-2',
+  region: process.env.S3_REGION?.trim() ?? '',
   bucket: process.env.S3_BUCKET_NAME ?? '',
   publicUrl: process.env.S3_FILE_URL || undefined,
   endpoint: process.env.S3_ENDPOINT || undefined,

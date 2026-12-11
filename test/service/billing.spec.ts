@@ -255,6 +255,33 @@ describe('BillingService', () => {
   });
 
   describe('requestRenewal', () => {
+    it('rejects renewal from a cancelled paid plan before creating a billing request', async () => {
+      billingRepository.findLatestBySubscriptionId.mockResolvedValue({
+        ...baseBilling,
+        cancelledAt: '2026-12-05T10:14:23.000Z',
+      });
+
+      await expect(service.requestRenewal('user-1', 'sub-1')).rejects.toThrow(
+        'Cancelled subscriptions cannot be renewed. Use change-plan to switch plans.',
+      );
+      expect(billingRepository.createRequest).not.toHaveBeenCalled();
+      expect(planService.getPlan).not.toHaveBeenCalled();
+    });
+
+    it('rejects renewal from the Free plan before creating a billing request', async () => {
+      billingRepository.findLatestBySubscriptionId.mockResolvedValue({
+        ...baseBilling,
+        tier: 'Free',
+        status: 'FREE',
+      });
+
+      await expect(service.requestRenewal('user-1', 'sub-1')).rejects.toThrow(
+        'Free subscriptions cannot be renewed. Use change-plan to switch plans.',
+      );
+      expect(billingRepository.createRequest).not.toHaveBeenCalled();
+      expect(planService.getPlan).not.toHaveBeenCalled();
+    });
+
     it('creates a RENEWAL request from the active snapshot', async () => {
       billingRepository.findLatestBySubscriptionId.mockResolvedValue(
         baseBilling,
@@ -376,57 +403,60 @@ describe('BillingService', () => {
   });
 
   describe('requestPlanChange', () => {
-    it('creates a PLAN_CHANGE request for a different plan', async () => {
-      billingRepository.findLatestBySubscriptionId.mockResolvedValue(
-        { ...baseBilling, expAt: '2027-12-06T13:48:05.000Z' },
-      );
-      billingRepository.findPendingRequestBySubscriptionId.mockResolvedValue(
-        undefined,
-      );
-      planService.getPlan.mockResolvedValue({
-        id: 'plan-2',
-        tier: 'Pro',
-        price: 40,
-        currency: 'USD',
-        tokenCredit: 200,
-        billingCycle: 'MONTHLY',
-      });
-      const requestBilling = {
-        ...baseBilling,
-        planId: 'plan-2',
-        status: 'PENDING' as const,
-        billingState: 'PLAN_CHANGE' as const,
-      };
-      billingRepository.createRequest.mockResolvedValue(requestBilling);
-
-      jest.useFakeTimers({ now: new Date('2026-12-13T13:48:05.000Z') });
-      const result = await service.requestPlanChange(
-        'user-1',
-        undefined,
-        'sub-1',
-        'plan-2',
-      ).finally(() => jest.useRealTimers());
-
-      expect(billingRepository.createRequest).toHaveBeenCalledWith(
-        expect.objectContaining({
+    it.each([undefined, '2026-12-05T10:14:23.000Z'])(
+      'creates a PLAN_CHANGE request for a different plan with cancellation timestamp %s',
+      async (cancelledAt) => {
+        billingRepository.findLatestBySubscriptionId.mockResolvedValue(
+          { ...baseBilling, cancelledAt, expAt: '2027-12-06T13:48:05.000Z' },
+        );
+        billingRepository.findPendingRequestBySubscriptionId.mockResolvedValue(
+          undefined,
+        );
+        planService.getPlan.mockResolvedValue({
+          id: 'plan-2',
+          tier: 'Pro',
+          price: 40,
+          currency: 'USD',
+          tokenCredit: 200,
+          billingCycle: 'MONTHLY',
+        });
+        const requestBilling = {
+          ...baseBilling,
           planId: 'plan-2',
-          billingState: 'PLAN_CHANGE',
-          expAt: '2027-01-13T13:48:05.000Z',
-        }),
-      );
-      expect(rabbitMQService.publish).toHaveBeenCalledWith(
-        'billing.plan_change_requested',
-        expect.objectContaining({
-          eventType: 'subscription.plan_change_requested',
-        }),
-      );
-      expect(result.billing).toBe(requestBilling);
-      expect(result.breakdown).toEqual({
-        carryOverTokens: 100,
-        newPlanTokens: 200,
-        projectedTotalTokens: 300,
-      });
-    });
+          status: 'PENDING' as const,
+          billingState: 'PLAN_CHANGE' as const,
+        };
+        billingRepository.createRequest.mockResolvedValue(requestBilling);
+
+        jest.useFakeTimers({ now: new Date('2026-12-13T13:48:05.000Z') });
+        const result = await service.requestPlanChange(
+          'user-1',
+          undefined,
+          'sub-1',
+          'plan-2',
+        ).finally(() => jest.useRealTimers());
+
+        expect(billingRepository.createRequest).toHaveBeenCalledWith(
+          expect.objectContaining({
+            planId: 'plan-2',
+            billingState: 'PLAN_CHANGE',
+            expAt: '2027-01-13T13:48:05.000Z',
+          }),
+        );
+        expect(rabbitMQService.publish).toHaveBeenCalledWith(
+          'billing.plan_change_requested',
+          expect.objectContaining({
+            eventType: 'subscription.plan_change_requested',
+          }),
+        );
+        expect(result.billing).toBe(requestBilling);
+        expect(result.breakdown).toEqual({
+          carryOverTokens: 100,
+          newPlanTokens: 200,
+          projectedTotalTokens: 300,
+        });
+      },
+    );
 
     it('throws BadRequestException when the target plan matches the current plan', async () => {
       billingRepository.findLatestBySubscriptionId.mockResolvedValue(

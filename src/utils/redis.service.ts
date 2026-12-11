@@ -21,6 +21,7 @@ export class RedisService implements OnModuleInit, OnModuleDestroy {
       password: config.password || undefined,
       db: config.db,
       lazyConnect: true,
+      enableReadyCheck: config.enableReadyCheck,
       maxRetriesPerRequest: 3,
     });
     this.client.on('error', (error) =>
