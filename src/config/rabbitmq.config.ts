@@ -13,8 +13,8 @@ const wholeNumber = (value: string | undefined, fallback: number): number => {
 };
 
 export const rabbitmqConfig = (): RabbitMqConfig => ({
-  uri: process.env.RABBITMQ_URI ?? 'amqp://localhost:5672',
-  exchange: process.env.RABBITMQ_EXCHANGE ?? 'autofik.billing',
+  uri: process.env.RABBITMQ_URI!,
+  exchange: process.env.RABBITMQ_EXCHANGE!,
   retryDelayMs:
     wholeNumber(process.env.RABBITMQ_RETRY_DELAY_MS, 10_000) || 10_000,
   maxRetries: wholeNumber(process.env.RABBITMQ_MAX_RETRIES, 3),

@@ -62,7 +62,7 @@ const SUBSCRIPTION_SUMMARY_SCHEMA = envelope({
       enum: ['PENDING', 'PAID', 'FREE', 'FAILED', 'CANCELLED', 'REFUNDED', 'EXPIRED'],
     },
     tokenBalance: { type: 'number', example: 120 },
-    expAt: { type: 'string', format: 'date-time' },
+    expAt: { type: 'string', description: 'Cambodia time (UTC+7)', example: '2026-12-10 22:40:32' },
   },
 });
 
@@ -80,7 +80,7 @@ const BILLING_REQUEST_RESULT_SCHEMA = envelope({
         billingState: { type: 'string', enum: ['RENEWAL', 'PLAN_CHANGE'] },
         amount: { type: 'number', example: 25 },
         currency: { type: 'string', example: 'USD' },
-        expAt: { type: 'string', format: 'date-time' },
+        expAt: { type: 'string', description: 'Cambodia time (UTC+7)', example: '2026-12-10 22:40:32' },
       },
     },
     breakdown: {

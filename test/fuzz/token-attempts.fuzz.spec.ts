@@ -30,10 +30,11 @@ const consume = (app: INestApplication, body: Record<string, unknown>) =>
     .set(sosKeyHeaders())
     .send({ userRole: 'GARAGE', ...body });
 
+const adminToken = 'test-admin-token';
 const attempts = (
   app: INestApplication,
   query: Record<string, string | number> = {},
-) => http(app).get('/admin/billings/tokens/attempts').query(query);
+) => http(app).get('/admin/billings/tokens/attempts').set('microservice_admin_token', adminToken).query(query);
 
 const rows = (world: World): any[] => [...world.tokenAttemptCol.docs.values()];
 
@@ -231,6 +232,12 @@ describe('token attempt log', () => {
   });
 
   describe('GET /admin/billings/tokens/attempts', () => {
+    const previous = process.env.MICROSERVICE_ADMIN_TOKEN;
+    beforeAll(() => { process.env.MICROSERVICE_ADMIN_TOKEN = adminToken; });
+    afterAll(() => {
+      if (previous === undefined) delete process.env.MICROSERVICE_ADMIN_TOKEN;
+      else process.env.MICROSERVICE_ADMIN_TOKEN = previous;
+    });
     const seedAttempts = async () => {
       await seedSubscription(world, { userId: USER, tokensGranted: 2 });
       await consume(app, { userId: USER, requestId: 'job-1' }); // SUCCESS

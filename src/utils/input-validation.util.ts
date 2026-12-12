@@ -1,3 +1,4 @@
+import { parseTimestamp } from './response.util';
 import { BadRequestException } from '@nestjs/common';
 import type { CreateBillingInput } from '../entities/billing.entity';
 import type { SubscriptionApprovedEvent } from '../entities/subscription-event.entity';
@@ -18,7 +19,7 @@ const isFiniteNonNegative = (value: unknown): value is number =>
   typeof value === 'number' && Number.isFinite(value) && value >= 0;
 
 const isParseableDate = (value: unknown): value is string =>
-  typeof value === 'string' && !Number.isNaN(new Date(value).getTime());
+  typeof value === 'string' && !Number.isNaN(parseTimestamp(value).getTime());
 
 function requireString(value: unknown, field: string): void {
   if (!isNonEmptyString(value)) {
@@ -198,7 +199,7 @@ function optionalQueryDate(value: unknown, field: string): Date | undefined {
   if (!isParseableDate(value)) {
     throw new BadRequestException(`${field} must be a valid date`);
   }
-  return new Date(value);
+  return parseTimestamp(value);
 }
 
 /** Query string of GET /admin/billings/tokens/attempts; every filter is optional. */

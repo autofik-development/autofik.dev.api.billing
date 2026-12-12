@@ -1,3 +1,4 @@
+import { parseTimestamp } from '../../src/utils/response.util';
 import './support/env';
 import { HttpException } from '@nestjs/common';
 import fc from 'fast-check';
@@ -371,7 +372,7 @@ describe('fuzz: billing requests when the plan lookup misbehaves', () => {
                   `garbage plan persisted: ${JSON.stringify(request)}`,
                 );
               }
-              if (Number.isNaN(request.expAt.getTime()))
+              if (Number.isNaN(parseTimestamp(request.expAt).getTime()))
                 throw new Error('invalid expAt persisted');
             } else {
               if (JSON.stringify(billingRows(world)) !== rowsBefore)

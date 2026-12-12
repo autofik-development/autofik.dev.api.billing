@@ -1,3 +1,4 @@
+import { createdTime, parseTimestamp } from '../../../src/utils/response.util';
 import { INestApplication, Logger, Module, NestModule } from '@nestjs/common';
 import type { MiddlewareConsumer } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
@@ -430,7 +431,9 @@ const isFiniteNonNegative = (value: unknown): boolean =>
 const isValidDate = (value: unknown): boolean =>
   value === undefined ||
   value === null ||
-  (value instanceof Date && !Number.isNaN(value.getTime()));
+  (value instanceof Date && !Number.isNaN(value.getTime())) ||
+  (typeof value === 'string' && /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/.test(value) &&
+    Number.isFinite(parseTimestamp(value).getTime()));
 
 export function dataViolations(world: World): string[] {
   const violations: string[] = [];
@@ -578,7 +581,7 @@ export function describeWorld(world: World): string {
 export function tokenChainViolations(world: World): string[] {
   const violations: string[] = [];
   const rows = billingRows(world).sort(
-    (a, b) => a.createdAt.getTime() - b.createdAt.getTime(),
+    (a, b) => createdTime(a) - createdTime(b),
   );
   for (const row of rows) {
     if (
@@ -593,7 +596,7 @@ export function tokenChainViolations(world: World): string[] {
       .filter(
         (candidate) =>
           candidate.subscriptionId === row.subscriptionId &&
-          candidate.createdAt.getTime() < row.createdAt.getTime() &&
+          createdTime(candidate) < createdTime(row) &&
           (candidate.status === 'PAID' || candidate.status === 'EXPIRED'),
       )
       .pop();

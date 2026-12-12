@@ -1,10 +1,8 @@
 import { ObjectId } from 'mongodb';
 import {
   Column,
-  CreateDateColumn,
   Entity,
   ObjectIdColumn,
-  UpdateDateColumn,
 } from 'typeorm';
 import type { BillingRequestType, BillingStatus } from '../enum';
 
@@ -44,7 +42,10 @@ export class BillingEntity {
   isUnlimited?: boolean;
 
   @Column({ nullable: true })
-  expAt?: Date;
+  expAt?: string | Date;
+
+  @Column({ nullable: true })
+  expAtMs?: number;
 
   @Column()
   amount!: number;
@@ -62,10 +63,16 @@ export class BillingEntity {
   previousStatus?: BillingStatus;
 
   @Column({ nullable: true })
-  dueAt?: Date;
+  dueAt?: string | Date;
 
   @Column({ nullable: true })
-  paidAt?: Date;
+  dueAtMs?: number;
+
+  @Column({ nullable: true })
+  paidAt?: string | Date;
+
+  @Column({ nullable: true })
+  paidAtMs?: number;
 
   @Column({ nullable: true })
   billingPeriod?: string;
@@ -89,7 +96,10 @@ export class BillingEntity {
   rejectionReason?: string;
 
   @Column({ nullable: true })
-  cancelledAt?: Date;
+  cancelledAt?: string | Date;
+
+  @Column({ nullable: true })
+  cancelledAtMs?: number;
 
   @Column({ nullable: true })
   cancellationReason?: string;
@@ -97,11 +107,17 @@ export class BillingEntity {
   @Column({ nullable: true })
   freeFallbackPending?: boolean;
 
-  @CreateDateColumn()
-  createdAt!: Date;
+  @Column()
+  createdAt!: string | Date;
 
-  @UpdateDateColumn()
-  updatedAt!: Date;
+  @Column({ nullable: true })
+  createdAtMs?: number;
+
+  @Column()
+  updatedAt!: string | Date;
+
+  @Column({ nullable: true })
+  updatedAtMs?: number;
 }
 
 export interface Billing {

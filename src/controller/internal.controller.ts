@@ -48,7 +48,7 @@ const CONSUME_SCHEMA = envelope({
       example: 11,
       description: 'Balance after the cut',
     },
-    consumedAt: { type: 'string', format: 'date-time' },
+    consumedAt: { type: 'string', description: 'Cambodia time (UTC+7)', example: '2026-12-10 22:40:32' },
     alreadyProcessed: {
       type: 'boolean',
       description: 'true when this requestId was already consumed (a retry)',
@@ -190,7 +190,7 @@ const ATTEMPTS_SCHEMA = envelope({
           message: { type: 'string' },
           balanceBefore: { type: 'number', example: 3 },
           balanceAfter: { type: 'number', example: 2 },
-          createdAt: { type: 'string', format: 'date-time' },
+          createdAt: { type: 'string', description: 'Cambodia time (UTC+7)', example: '2026-12-10 22:40:32' },
         },
       },
     },

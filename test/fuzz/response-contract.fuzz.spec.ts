@@ -37,6 +37,13 @@ const prototypeSnapshot = (): string =>
 const PROTOTYPE_BASELINE = prototypeSnapshot();
 
 describe('fuzz: HTTP response contract across every route', () => {
+  const admin = { microservice_admin_token: 'test-admin-token' };
+  const previous = process.env.MICROSERVICE_ADMIN_TOKEN;
+  beforeAll(() => { process.env.MICROSERVICE_ADMIN_TOKEN = admin.microservice_admin_token; });
+  afterAll(() => {
+    if (previous === undefined) delete process.env.MICROSERVICE_ADMIN_TOKEN;
+    else process.env.MICROSERVICE_ADMIN_TOKEN = previous;
+  });
   let world: World;
   let app: INestApplication;
 
@@ -184,12 +191,12 @@ describe('fuzz: HTTP response contract across every route', () => {
       '?=&&&',
     ];
     for (const query of queries) {
-      const res = await http(app).get(`/billings${query}`);
+      const res = await http(app).get(`/billings${query}`).set(admin);
       assertEnvelope(res, `GET /billings${query.slice(0, 30)}`);
       assertNoServerError(res, `GET /billings${query.slice(0, 30)}`);
     }
     // A repeated parameter arrives as an array: it must be refused rather than forwarded to the query layer.
-    const repeated = await http(app).get('/billings?userId=a&userId=b');
+    const repeated = await http(app).get('/billings?userId=a&userId=b').set(admin);
     expect(repeated.status).toBe(400);
   });
 
@@ -272,7 +279,7 @@ describe('fuzz: HTTP response contract across every route', () => {
       fc.asyncProperty(anyStatusArb, async (status) => {
         const before = JSON.stringify(billingRows(world));
         const res = await http(app)
-          .patch(`/billings/${id}/status`)
+          .patch(`/billings/${id}/status`).set(admin)
           .send({ status });
         assertEnvelope(res, 'PATCH status');
         assertNoServerError(
@@ -319,7 +326,7 @@ describe('fuzz: HTTP response contract across every route', () => {
       ]);
       const request = await world.billingService.requestRenewal(OWNER, 'sub-1');
       const res = await http(app)
-        .patch(`/billings/${request.billing.id}/status`)
+        .patch(`/billings/${request.billing.id}/status`).set(admin)
         .send({ status: 'PAID' });
       expect(res.status).toBeGreaterThanOrEqual(400);
       expect(paymentRows(world)).toHaveLength(0);
@@ -377,7 +384,7 @@ describe('fuzz: HTTP response contract across every route', () => {
     expect(blocked.status).toBe(400);
 
     const approve = await http(app)
-      .post(`/admin/billings/${billingId}/approve`)
+      .post(`/admin/billings/${billingId}/approve`).set(admin)
       .send({ adminId: 'admin-1' });
     assertEnvelope(approve, 'approve');
     expect(approve.body.data.status).toBe('PAID');

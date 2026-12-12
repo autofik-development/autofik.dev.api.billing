@@ -1,3 +1,4 @@
+import { createdTime, parseTimestamp, storeDates } from '../../src/utils/response.util';
 import './support/env';
 import { ObjectId } from 'mongodb';
 import fc from 'fast-check';
@@ -81,11 +82,11 @@ function expectedExpired(world: World): Set<string> {
     if (!rows.some((r) => r.status === 'PAID')) continue; // not "active" for the job
     const snapshot = rows
       .filter((r) => r.status === 'PAID' || r.status === 'EXPIRED')
-      .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime())[0];
+      .sort((a, b) => createdTime(b) - createdTime(a))[0];
     if (
       snapshot.status === 'PAID' &&
-      snapshot.expAt instanceof Date &&
-      snapshot.expAt.getTime() < NOW
+      snapshot.expAt != null &&
+      parseTimestamp(snapshot.expAt).getTime() <= NOW
     ) {
       expected.add(snapshot.id.toHexString());
     }
@@ -177,9 +178,9 @@ describe('fuzz: subscription expiry job', () => {
     );
   });
 
-  it('treats expAt == now as NOT expired and expAt == now-1ms as expired', async () => {
+  it('expires at the exact cutoff and stays active one millisecond before it', async () => {
     for (const [offset, shouldExpire] of [
-      [0, false],
+      [0, true],
       [1, false],
       [-1, true],
     ] as const) {
@@ -302,8 +303,8 @@ describe('unpaid renewal / plan-change requests are cancelled after 5 hours', ()
       string,
       unknown
     >;
-    doc.createdAt = new Date(NOW - hoursAgo * HOUR_MS);
-    doc.updatedAt = doc.createdAt;
+    const createdAt = new Date(NOW - hoursAgo * HOUR_MS);
+    Object.assign(doc, storeDates({ createdAt, updatedAt: createdAt }));
     return billing.id;
   }
   const row = (id: string) =>

@@ -1,3 +1,4 @@
+import { storeDates, readIso, createdTime, parseTimestamp } from '../utils/response.util';
 import { Injectable } from '@nestjs/common';
 import { createHash } from 'crypto';
 import { InjectRepository } from '@nestjs/typeorm';
@@ -10,7 +11,6 @@ import {
   CreateBillingRequestInput,
 } from '../entities/billing.entity';
 import { BillingStatus, USABLE_BILLING_STATUSES } from '../enum';
-import { toIsoTimestamp } from '../utils/response.util';
 
 @Injectable()
 export class BillingRepository {
@@ -19,24 +19,32 @@ export class BillingRepository {
     private readonly billingRepository: MongoRepository<BillingEntity>,
   ) {}
 
+  // Keep the original BSON date type when updating pre-rollout documents.
+  private async usesLegacyDates(id: string): Promise<boolean> {
+    const row = await this.billingRepository.findOneBy(this.byObjectId(id));
+    return row?.createdAt instanceof Date;
+  }
+
   async create(input: CreateBillingInput): Promise<Billing> {
-    const billing = this.billingRepository.create({
+    const billing = this.billingRepository.create(storeDates({
+      createdAt: new Date(),
+      updatedAt: new Date(),
       userId: input.userId,
       userRole: input.userRole,
       subscriptionId: input.subscriptionId,
       planId: input.planId,
       tier: input.tier,
-      expAt: input.expAt ? new Date(input.expAt) : undefined,
+      expAt: input.expAt ? parseTimestamp(input.expAt) : undefined,
       amount: input.amount,
       currency: input.currency,
       description: input.description,
-      status: 'PENDING',
-      dueAt: input.dueAt ? new Date(input.dueAt) : undefined,
+      status: 'PENDING' as const,
+      dueAt: input.dueAt ? parseTimestamp(input.dueAt) : undefined,
       billingPeriod: input.billingPeriod,
       sourceEventId: input.sourceEventId,
       tokenCredit: input.tokenCredit,
       tokenBalance: input.tokenBalance,
-    });
+    }));
 
     const saved = await this.billingRepository.save(billing);
     return this.toBilling(saved);
@@ -57,18 +65,20 @@ export class BillingRepository {
       }
     }
 
-    const billing = this.billingRepository.create({
+    const billing = this.billingRepository.create(storeDates({
+      createdAt: new Date(),
+      updatedAt: new Date(),
       userId: input.userId,
       userRole: input.userRole,
       subscriptionId: input.subscriptionId,
       planId: input.planId,
       tier: input.tier,
-      expAt: input.expAt ? new Date(input.expAt) : undefined,
+      expAt: input.expAt ? parseTimestamp(input.expAt) : undefined,
       amount: input.amount,
       currency: input.currency,
       description: input.description,
       status,
-      dueAt: input.dueAt ? new Date(input.dueAt) : undefined,
+      dueAt: input.dueAt ? parseTimestamp(input.dueAt) : undefined,
       paidAt: status === 'PAID' ? new Date() : undefined,
       billingPeriod: input.billingPeriod,
       sourceEventId: input.sourceEventId,
@@ -76,7 +86,7 @@ export class BillingRepository {
       tokenBalance: input.tokenBalance,
       ...(input.isUnlimited ? { isUnlimited: true } : {}),
       billingState: input.billingState,
-    });
+    }));
 
     try {
       const saved = await this.billingRepository.save(billing);
@@ -91,10 +101,12 @@ export class BillingRepository {
   }
 
   async createRequest(input: CreateBillingRequestInput): Promise<Billing> {
-    const billing = this.billingRepository.create({
+    const billing = this.billingRepository.create(storeDates({
+      createdAt: new Date(),
+      updatedAt: new Date(),
       ...this.requestFields(input),
-      status: 'DRAFT',
-    });
+      status: 'DRAFT' as const,
+    }));
     return this.toBilling(await this.billingRepository.save(billing));
   }
 
@@ -117,7 +129,7 @@ export class BillingRepository {
   private async updateDraft(id: string, fields: Record<string, unknown>) {
     const updated = await this.billingRepository.findOneAndUpdate(
       { _id: new ObjectId(id), status: 'DRAFT' },
-      { $set: { ...fields, updatedAt: new Date() } },
+      { $set: storeDates({ ...fields, updatedAt: new Date() }, await this.usesLegacyDates(id)) },
       { returnDocument: 'after' },
     );
     return updated ? this.findById(id) : undefined;
@@ -132,10 +144,10 @@ export class BillingRepository {
       tier: input.tier,
       tokenCredit: input.tokenCredit ?? 0,
       ...(input.isUnlimited ? { isUnlimited: true } : {}),
-      expAt: new Date(input.expAt),
+      expAt: parseTimestamp(input.expAt),
       amount: input.amount,
       currency: input.currency,
-      dueAt: new Date(input.expAt),
+      dueAt: parseTimestamp(input.expAt),
       billingState: input.billingState,
     };
   }
@@ -159,7 +171,7 @@ export class BillingRepository {
       : billings;
 
     const latest = matching.sort(
-      (left, right) => right.createdAt.getTime() - left.createdAt.getTime(),
+      (left, right) => createdTime(right) - createdTime(left),
     )[0];
 
     return latest ? this.toBilling(latest) : undefined;
@@ -183,6 +195,7 @@ export class BillingRepository {
 
   async markExpired(id: string, freeFallbackPending = false): Promise<Billing | undefined> {
     const now = new Date();
+    const legacy = await this.usesLegacyDates(id);
     for (const previousStatus of USABLE_BILLING_STATUSES) {
       const updated = await this.billingRepository.findOneAndUpdate(
         { _id: new ObjectId(id), status: previousStatus },
@@ -190,7 +203,7 @@ export class BillingRepository {
           $set: {
             status: 'EXPIRED',
             previousStatus,
-            updatedAt: now,
+            ...storeDates({ updatedAt: now }, legacy),
             ...(freeFallbackPending && { freeFallbackPending }),
           },
         },
@@ -224,15 +237,15 @@ export class BillingRepository {
 
     const now = new Date(Math.max(Date.now(), Date.parse(expired.createdAt) + 1));
     try {
-      await this.billingRepository.insertOne({
+      await this.billingRepository.insertOne(storeDates({
         _id: id,
         ...input,
         status: 'FREE',
-        expAt: input.expAt ? new Date(input.expAt) : undefined,
-        dueAt: input.dueAt ? new Date(input.dueAt) : undefined,
+        expAt: input.expAt ? parseTimestamp(input.expAt) : undefined,
+        dueAt: input.dueAt ? parseTimestamp(input.dueAt) : undefined,
         createdAt: now,
         updatedAt: now,
-      });
+      }));
     } catch (error) {
       if (typeof error !== 'object' || error === null || !('code' in error) || error.code !== 11000) {
         throw error;
@@ -265,6 +278,8 @@ export class BillingRepository {
     const billings = await this.billingRepository.find({
       where: {
         $or: [
+          { status: 'DRAFT', updatedAtMs: { $lt: createdBefore.getTime() } },
+          { status: 'PENDING', createdAtMs: { $lt: createdBefore.getTime() } },
           { status: 'DRAFT', updatedAt: { $lt: createdBefore } },
           { status: 'PENDING', createdAt: { $lt: createdBefore } },
         ],
@@ -291,11 +306,12 @@ export class BillingRepository {
     now: Date,
     draftUpdatedAt?: string,
   ): Promise<Billing | undefined> {
+    const legacy = await this.usesLegacyDates(id);
     const updated = await this.billingRepository.findOneAndUpdate(
       {
         _id: new ObjectId(id),
         ...(draftUpdatedAt
-          ? { status: 'DRAFT', updatedAt: new Date(draftUpdatedAt) }
+          ? { status: 'DRAFT', ...(legacy ? { updatedAt: new Date(draftUpdatedAt) } : { updatedAtMs: Date.parse(draftUpdatedAt) }) }
           : { status: 'PENDING' }),
       },
       {
@@ -304,7 +320,7 @@ export class BillingRepository {
         $set: {
           status: 'CANCELLED',
           cancellationReason: reason,
-          updatedAt: now,
+          ...storeDates({ updatedAt: now }, legacy),
         },
       },
       { returnDocument: 'after' },
@@ -322,6 +338,7 @@ export class BillingRepository {
 
     const updated = this.billingRepository.merge(billing, {
       status: 'FAILED',
+      ...storeDates({ updatedAt: new Date() }, billing.createdAt instanceof Date),
       rejectionReason: reason,
     });
 
@@ -330,16 +347,17 @@ export class BillingRepository {
   }
 
   async cancel(id: string, reason: string): Promise<Billing | undefined> {
+    const legacy = await this.usesLegacyDates(id);
     const now = new Date();
     const updated = await this.billingRepository.findOneAndUpdate(
       {
         _id: new ObjectId(id),
         status: { $in: USABLE_BILLING_STATUSES },
         cancelledAt: null,
-        expAt: { $gt: now },
+        ...(legacy ? { expAt: { $gt: now } } : { expAtMs: { $gt: now.getTime() } }),
       },
       {
-        $set: { cancelledAt: now, cancellationReason: reason, updatedAt: now },
+        $set: storeDates({ cancelledAt: now, cancellationReason: reason, updatedAt: now }, legacy),
       },
       { returnDocument: 'after' },
     );
@@ -360,7 +378,7 @@ export class BillingRepository {
 
     return billings
       .sort(
-        (left, right) => right.createdAt.getTime() - left.createdAt.getTime(),
+        (left, right) => createdTime(right) - createdTime(left),
       )
       .map((billing) => this.toBilling(billing));
   }
@@ -378,7 +396,7 @@ export class BillingRepository {
     const latest = billings
       .filter((billing) => allowed.has(billing.status))
       .sort(
-        (left, right) => right.createdAt.getTime() - left.createdAt.getTime(),
+        (left, right) => createdTime(right) - createdTime(left),
       )[0];
 
     return latest ? this.toBilling(latest) : undefined;
@@ -392,14 +410,15 @@ export class BillingRepository {
    * undefined when the row no longer qualifies.
    */
   async consumeOneToken(id: string, now: Date): Promise<number | undefined> {
+    const legacy = await this.usesLegacyDates(id);
     const updated = await this.billingRepository.findOneAndUpdate(
       {
         _id: new ObjectId(id),
         status: { $in: USABLE_BILLING_STATUSES },
         tokenBalance: { $gte: 1 },
-        expAt: { $gt: now },
+        ...(legacy ? { expAt: { $gt: now } } : { expAtMs: { $gt: now.getTime() } }),
       },
-      { $inc: { tokenBalance: -1 }, $set: { updatedAt: now } },
+      { $inc: { tokenBalance: -1 }, $set: storeDates({ updatedAt: now }, legacy) },
       { returnDocument: 'after' },
     );
 
@@ -413,7 +432,7 @@ export class BillingRepository {
 
     return billings
       .sort(
-        (left, right) => right.createdAt.getTime() - left.createdAt.getTime(),
+        (left, right) => createdTime(right) - createdTime(left),
       )
       .map((billing) => this.toBilling(billing));
   }
@@ -431,7 +450,10 @@ export class BillingRepository {
 
     const updated = this.billingRepository.merge(billing, {
       status,
-      paidAt: status === 'PAID' ? new Date() : billing.paidAt,
+      ...storeDates({
+        updatedAt: new Date(),
+        ...(status === 'PAID' && { paidAt: new Date() }),
+      }, billing.createdAt instanceof Date),
       tokenBalance: tokenBalance ?? billing.tokenBalance,
     });
 
@@ -450,7 +472,7 @@ export class BillingRepository {
       tokenCredit: billing.tokenCredit,
       tokenBalance: billing.tokenBalance,
       ...(billing.isUnlimited || billing.tier === 'Unlimited' ? { isUnlimited: true } : {}),
-      expAt: this.toOptionalISOString(billing.expAt),
+      expAt: readIso(billing.expAt, billing.expAtMs),
       amount: billing.amount,
       currency: billing.currency,
       description: billing.description,
@@ -462,16 +484,16 @@ export class BillingRepository {
             ? 'PAID'
             : 'FREE'
           : undefined),
-      dueAt: toIsoTimestamp(billing.dueAt),
-      paidAt: toIsoTimestamp(billing.paidAt),
+      dueAt: readIso(billing.dueAt, billing.dueAtMs),
+      paidAt: readIso(billing.paidAt, billing.paidAtMs),
       billingPeriod: billing.billingPeriod,
       sourceEventId: billing.sourceEventId,
       billingState: billing.billingState,
       rejectionReason: billing.rejectionReason,
-      cancelledAt: this.toOptionalISOString(billing.cancelledAt),
+      cancelledAt: readIso(billing.cancelledAt, billing.cancelledAtMs),
       cancellationReason: billing.cancellationReason,
-      createdAt: billing.createdAt.toISOString(),
-      updatedAt: billing.updatedAt.toISOString(),
+      createdAt: readIso(billing.createdAt, billing.createdAtMs),
+      updatedAt: readIso(billing.updatedAt, billing.updatedAtMs),
     };
   }
 
@@ -479,9 +501,6 @@ export class BillingRepository {
     return { _id: new ObjectId(id) } as unknown as Partial<BillingEntity>;
   }
 
-  private toOptionalISOString(value: Date | undefined): string | undefined {
-    return value ? value.toISOString() : undefined;
-  }
 
   private isDuplicateSourceEvent(error: unknown): boolean {
     return (error as { code?: number } | undefined)?.code === 11000;

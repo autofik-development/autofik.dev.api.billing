@@ -1,3 +1,5 @@
+import { ObjectId } from 'mongodb';
+import { successResponse } from '../../src/utils/response.util';
 import {
   BadRequestException,
   ForbiddenException,
@@ -399,6 +401,50 @@ describe('BillingService', () => {
       );
       expect(billingRepository.createRequest).not.toHaveBeenCalled();
       expect(rabbitMQService.publish).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('Paid to Free restrictions', () => {
+    beforeEach(() => {
+      billingRepository.findLatestBySubscriptionId.mockResolvedValue({ ...baseBilling, tier: 'Pro' });
+    });
+
+    it.each(['Starter', 'Standard', 'Pro', 'Active', 'Unlimited', 'Basic', 'Premium'] as const)(
+      'blocks active and expired %s subscriptions from requesting Free', async tier => {
+        for (const status of ['PAID', 'EXPIRED'] as const) {
+          billingRepository.findLatestBySubscriptionId.mockResolvedValue({ ...baseBilling, tier, status });
+          planService.getPlan.mockResolvedValue({
+            id: 'plan-free', tier: 'Free', price: 0, currency: 'USD', billingCycle: 'MONTHLY',
+          });
+          await expect(service.requestPlanChange('user-1', undefined, 'sub-1', 'free'))
+            .rejects.toThrow('The Free plan is unavailable');
+          expect(billingRepository.createRequest).not.toHaveBeenCalled();
+          expect(billingRepository.updateDraftRequest).not.toHaveBeenCalled();
+          expect(rabbitMQService.publish).not.toHaveBeenCalled();
+        }
+      },
+    );
+
+    it('blocks a pending downgrade before marking payment successful', async () => {
+      billingRepository.findById.mockResolvedValue({
+        ...baseBilling, status: 'PENDING', billingState: 'PLAN_CHANGE', tier: 'Free', amount: 0,
+      });
+      paymentService.findLatestForBilling.mockResolvedValue({
+        id: 'payment', billingId: baseBilling.id, userId: 'user-1', amount: 0,
+        currency: 'USD', status: 'PENDING', createdAt: baseBilling.createdAt,
+      });
+      await expect(service.approveRequest(baseBilling.id, 'admin-1'))
+        .rejects.toThrow('The Free plan is unavailable');
+      expect(paymentService.updatePaymentStatus).not.toHaveBeenCalled();
+      expect(billingRepository.updateStatus).not.toHaveBeenCalled();
+    });
+
+    it('blocks activation of an old Free request through a direct PAID update', async () => {
+      billingRepository.findById.mockResolvedValue({ ...baseBilling, tier: 'Free', status: 'PENDING' });
+      billingRepository.findByUserId.mockResolvedValue([{ ...baseBilling, status: 'EXPIRED' }]);
+      await expect(service.updateStatus(baseBilling.id, 'PAID'))
+        .rejects.toThrow('The Free plan is unavailable');
+      expect(billingRepository.updateStatus).not.toHaveBeenCalled();
     });
   });
 
@@ -1000,5 +1046,45 @@ describe('BillingService', () => {
       expect(result).toBe(approvedButIncomplete);
       warnSpy.mockRestore();
     });
+  });
+});
+
+describe('Billing repository timestamps', () => {
+  const id = new ObjectId();
+  const instant = new Date('2026-12-10T15:40:32.054Z');
+  const mongo = {
+    create: (fields: object) => ({ ...fields, id }),
+    save: jest.fn(async (row: object) => row),
+    findOneBy: jest.fn(),
+    findOneAndUpdate: jest.fn().mockResolvedValue({ tokenBalance: 4 }),
+  };
+  const repo = new BillingRepository(mongo as never);
+
+  it('stores Cambodia strings and keeps precise ISO timestamps for events', async () => {
+    const billing = await repo.create({
+      userId: 'user', currency: 'USD', amount: 1,
+      expAt: instant.toISOString(), dueAt: '2026-12-11 00:00:00',
+    });
+    const row = mongo.save.mock.calls[0][0];
+    expect(row).toMatchObject({
+      createdAt: expect.any(String), updatedAt: expect.any(String),
+      expAt: '2026-12-10 22:40:32', expAtMs: instant.getTime(),
+      dueAt: '2026-12-11 00:00:00',
+    });
+    expect(billing.expAt).toBe(instant.toISOString());
+    expect(billing.dueAt).toBe('2026-12-10T17:00:00.000Z');
+    expect(successResponse(billing, '', '').data.expAt).toBe('2026-12-10 22:40:32');
+  });
+
+  it.each([true, false])('keeps atomic expiration comparisons for legacy=%s', async legacy => {
+    mongo.findOneBy.mockResolvedValue({ createdAt: legacy ? instant : '2026-12-10 22:40:32' });
+    await repo.consumeOneToken(id.toHexString(), instant);
+    const [filter, update] = mongo.findOneAndUpdate.mock.calls.at(-1);
+    expect(filter).toMatchObject(legacy
+      ? { expAt: { $gt: instant } }
+      : { expAtMs: { $gt: instant.getTime() } });
+    expect(update.$set).toEqual(legacy
+      ? { updatedAt: instant }
+      : { updatedAt: '2026-12-10 22:40:32', updatedAtMs: instant.getTime() });
   });
 });

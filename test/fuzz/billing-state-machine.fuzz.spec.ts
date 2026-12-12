@@ -1,3 +1,4 @@
+import { createdTime, storeDates, parseTimestamp } from '../../src/utils/response.util';
 import './support/env';
 import { HttpException } from '@nestjs/common';
 import fc from 'fast-check';
@@ -110,7 +111,7 @@ const snapshotOf = (world: World) => {
       (r.status === 'PAID' || r.status === 'EXPIRED'),
   );
   return candidates.sort(
-    (a, b) => b.createdAt.getTime() - a.createdAt.getTime(),
+    (a, b) => createdTime(b) - createdTime(a),
   )[0];
 };
 
@@ -126,7 +127,7 @@ const draftRow = (world: World) =>
 
 const latestRow = (world: World) =>
   [...billingRows(world)].sort(
-    (a, b) => b.createdAt.getTime() - a.createdAt.getTime(),
+    (a, b) => createdTime(b) - createdTime(a),
   )[0];
 
 /** Deep copy of everything an operation could touch, for "failed op changed nothing". */
@@ -342,7 +343,7 @@ async function applyOperation(
       if (!target) return;
       const payment = paymentRows(world)
         .filter((p) => p.billingId.toHexString() === target.id.toHexString())
-        .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime())[0];
+        .sort((a, b) => createdTime(b) - createdTime(a))[0];
       const previous = snapshotOf(world);
       const outcome = await attempt(() =>
         world.billingService.approveRequest(target.id.toHexString(), 'admin-1'),
@@ -451,7 +452,7 @@ async function applyOperation(
         alreadyCancelled ||
         snapshot.status !== 'PAID' ||
         !snapshot.expAt ||
-        new Date(snapshot.expAt).getTime() <= Date.now()
+        parseTimestamp(snapshot.expAt).getTime() <= Date.now()
       ) {
         if (outcome.ok || outcome.status !== 400)
           fail('inactive or already cancelled => 400', outcome);
@@ -476,8 +477,9 @@ async function applyOperation(
       // Advance "now" by moving every expAt back in time rather than mutating the clock:
       // equivalent for the job, and keeps the model's createdAt ordering intact.
       for (const doc of world.billingCol.docs.values()) {
-        if (doc.expAt instanceof Date) {
-          doc.expAt = new Date(doc.expAt.getTime() - op.advanceDays * DAY_MS);
+        if (doc.expAt != null) {
+          const expAt = new Date(parseTimestamp(doc.expAt).getTime() - op.advanceDays * DAY_MS);
+          Object.assign(doc, storeDates({ expAt }, doc.expAt instanceof Date));
         }
       }
       const beforeStatuses = new Map(
@@ -502,8 +504,8 @@ async function applyOperation(
               (p) => String(p.billingId) === row.id.toHexString(),
             );
             const old =
-              row.createdAt instanceof Date &&
-              row.createdAt.getTime() < now - 5 * 60 * 60 * 1000;
+              row.createdAt != null &&
+              createdTime(row) < now - 5 * 60 * 60 * 1000;
             if (
               !['RENEWAL', 'PLAN_CHANGE'].includes(row.billingState) ||
               !unpaid ||
@@ -515,7 +517,7 @@ async function applyOperation(
           newlyExpired += 1;
           if (was !== 'PAID' || row.status !== 'EXPIRED')
             fail(`expiry job changed ${was} -> ${row.status}`);
-          if (!(row.expAt instanceof Date) || row.expAt.getTime() > now)
+          if (row.expAt == null || parseTimestamp(row.expAt).getTime() > now)
             fail('expiry job expired a row that is not past due');
         }
       }
