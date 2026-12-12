@@ -1,7 +1,6 @@
 import { ObjectId } from 'mongodb';
 import {
   Column,
-  CreateDateColumn,
   Entity,
   Index,
   ObjectIdColumn,
@@ -67,8 +66,12 @@ export class TokenAttemptEntity {
   balanceAfter?: number;
 
   @Index()
-  @CreateDateColumn()
-  createdAt!: Date;
+  @Column()
+  createdAt!: string | Date;
+
+  @Index()
+  @Column({ nullable: true })
+  createdAtMs?: number;
 }
 
 export interface TokenAttempt {

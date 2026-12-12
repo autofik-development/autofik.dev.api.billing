@@ -1,7 +1,6 @@
 import { ObjectId } from 'mongodb';
 import {
   Column,
-  CreateDateColumn,
   Entity,
   Index,
   ObjectIdColumn,
@@ -44,10 +43,16 @@ export class TokenUsageEntity {
   balanceAfter?: number;
 
   @Column({ nullable: true })
-  consumedAt?: Date;
+  consumedAt?: string | Date;
 
-  @CreateDateColumn()
-  createdAt!: Date;
+  @Column({ nullable: true })
+  consumedAtMs?: number;
+
+  @Column()
+  createdAt!: string | Date;
+
+  @Column({ nullable: true })
+  createdAtMs?: number;
 }
 
 export interface TokenUsage {

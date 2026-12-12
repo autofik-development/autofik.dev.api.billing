@@ -1,3 +1,4 @@
+import { storeDates } from '../../src/utils/response.util';
 import './support/env';
 import { HttpException } from '@nestjs/common';
 import type { Request } from 'express';
@@ -265,7 +266,7 @@ const seedFreshEvent = async () => {
 };
 
 describe('regression: expiry job', () => {
-  it('parks the Free balance during a paid upgrade and restores it on expiry', async () => {
+  it('does not restore the Free balance after a paid upgrade expires', async () => {
     const world = createWorld();
     try {
       const owner = '00000000-0000-4000-8000-000000000009';
@@ -290,17 +291,17 @@ describe('regression: expiry job', () => {
 
       const paid = world.billingCol.docs.get(approved.id);
       if (!paid) throw new Error('Expected the paid upgrade');
-      paid.expAt = new Date(Date.now() - 1000);
+      Object.assign(paid, storeDates({ expAt: new Date(Date.now() - 1000) }));
       const job = world.billingService as unknown as { checkExpirations(): Promise<void> };
       await job.checkExpirations();
       await expect(world.billingService.getCurrentSubscription(owner, SUB))
-        .resolves.toMatchObject({ tier: 'Free', status: 'FREE', tokenBalance: 25 });
+        .resolves.toMatchObject({ tier: 'Pro', status: 'EXPIRED', tokenBalance: 300 });
     } finally {
       world.dispose();
     }
   });
 
-  it.each([true, false])('uses the correct Free balance after paid expiry (open Free period: %s)', async (openFreePeriod) => {
+  it.each([true, false])('does not fall back to Free after paid expiry (open Free period: %s)', async (openFreePeriod) => {
     const world = createWorld();
     try {
       const owner = '00000000-0000-4000-8000-000000000008';
@@ -329,25 +330,20 @@ describe('regression: expiry job', () => {
         expAt: new Date(now - 1000).toISOString(),
       });
       const job = world.billingService as unknown as { checkExpirations(): Promise<void> };
-      world.rabbit.failPublish = openFreePeriod;
       await job.checkExpirations();
-      world.rabbit.failPublish = false;
       await job.checkExpirations();
       await job.checkExpirations();
 
       await expect(world.billingService.getCurrentSubscription(owner, SUB)).resolves.toMatchObject({
-        planId: 'garage-free',
-        tier: 'Free',
-        status: 'FREE',
-        state: 'ACTIVE',
-        tokenBalance: openFreePeriod ? 0 : 100,
+        planId: 'garage-pro',
+        tier: 'Pro',
+        status: 'EXPIRED',
+        state: 'EXPIRED',
       });
       const events = world.rabbit.byKey('billing.subscription_expired');
       expect(events).toHaveLength(1);
-      expect(events[0].payload).toMatchObject({
-        freePlan: { planId: 'garage-free', tokenBalance: openFreePeriod ? 0 : 100 },
-      });
-      expect(billingRows(world)).toHaveLength(3);
+      expect(events[0].payload).not.toHaveProperty('freePlan');
+      expect(billingRows(world)).toHaveLength(2);
     } finally {
       world.dispose();
     }

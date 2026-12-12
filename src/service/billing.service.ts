@@ -103,6 +103,7 @@ export class BillingService implements OnModuleInit, OnModuleDestroy {
   async create(input: CreateBillingInput): Promise<Billing> {
     assertValidCreateBillingInput(input);
 
+    await this.assertPlanTransition(input.userId, input.tier);
     const billing = await this.billingRepository.create(input);
     this.rabbitMQService.publish('billing.created', billing);
     return billing;
@@ -121,6 +122,11 @@ export class BillingService implements OnModuleInit, OnModuleDestroy {
   private async recordPaidFromEvent(
     event: SubscriptionApprovedEvent,
   ): Promise<void> {
+    if (event.tier.trim().toLowerCase() === 'free' &&
+        (await this.billingRepository.findByUserId(event.userId)).some(row => this.isPaidPeriod(row))) {
+      this.logger.warn('Ignoring a Free activation after a paid subscription');
+      return;
+    }
     const billing = await this.billingRepository.createIfNotExists(
       {
         userId: event.userId,
@@ -284,7 +290,7 @@ export class BillingService implements OnModuleInit, OnModuleDestroy {
   }
 
   private async finishFreeFallback(expired: Billing, freePlan?: Plan): Promise<void> {
-    if (!expired.subscriptionId || !expired.expAt) return;
+    if (!expired.subscriptionId || !expired.expAt || this.isPaidPeriod(expired)) return;
 
     const snapshot = await this.billingRepository.findLatestByUserId(
       expired.userId,
@@ -477,6 +483,20 @@ export class BillingService implements OnModuleInit, OnModuleDestroy {
     );
   }
 
+  private isPaidPeriod(row: Billing): boolean {
+    return row.status === 'PAID' ||
+      (row.status === 'EXPIRED' && (row.previousStatus === 'PAID' ||
+        (!!row.tier && row.tier.trim().toLowerCase() !== 'free') || row.amount > 0));
+  }
+
+  private async assertPlanTransition(userId: string, target?: string, current?: Billing): Promise<void> {
+    if (target?.trim().toLowerCase() !== 'free') return;
+    if ((current && this.isPaidPeriod(current)) ||
+        (await this.billingRepository.findByUserId(userId)).some(row => this.isPaidPeriod(row))) {
+      throw new BadRequestException('The Free plan is unavailable after a paid subscription.');
+    }
+  }
+
   private async createPlanChangeRequest(
     userId: string,
     userRole: UserRole | undefined,
@@ -498,6 +518,7 @@ export class BillingService implements OnModuleInit, OnModuleDestroy {
     }
 
     const plan = await this.planService.getPlan(planId, userRole);
+    await this.assertPlanTransition(userId, plan.tier, snapshot);
     // A plan can be asked for by its id, key or slug: compare the plan it
     // resolved to, so the current plan's key is not taken as a new plan.
     if (plan.id === snapshot.planId) {
@@ -602,15 +623,17 @@ export class BillingService implements OnModuleInit, OnModuleDestroy {
       throw new BadRequestException('Pending payment evidence not found');
     }
 
-    const now = new Date();
-    await this.paymentService.updatePaymentStatus(payment.id, 'SUCCESS', now);
-
     const previous = pending.subscriptionId
       ? await this.billingRepository.findLatestBySubscriptionId(
           pending.subscriptionId,
           ACTIVE_SNAPSHOT_STATUSES,
         )
       : undefined;
+    await this.assertPlanTransition(pending.userId, pending.tier, previous);
+
+    const now = new Date();
+    await this.paymentService.updatePaymentStatus(payment.id, 'SUCCESS', now);
+
     const carryOverTokens =
       (previous?.tier === 'Free' && pending.tier !== 'Free') ||
       previous?.isUnlimited ||
@@ -932,6 +955,13 @@ export class BillingService implements OnModuleInit, OnModuleDestroy {
   async updateStatus(id: string, status: BillingStatus): Promise<Billing> {
     assertObjectId(id, 'billingId');
     assertBillingStatus(status);
+
+    if (status === 'PAID') {
+      const row = await this.billingRepository.findById(id);
+      if (row) {
+        await this.assertPlanTransition(row.userId, row.tier);
+      }
+    }
 
     const billing = await this.billingRepository.updateStatus(id, status);
     if (!billing) {

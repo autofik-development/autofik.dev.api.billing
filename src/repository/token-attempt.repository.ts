@@ -1,3 +1,4 @@
+import { storeDates, readIso } from '../utils/response.util';
 import { Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { MongoRepository } from 'typeorm';
@@ -17,7 +18,7 @@ export class TokenAttemptRepository {
   ) {}
 
   async create(input: NewTokenAttempt): Promise<TokenAttempt> {
-    const attempt = this.tokenAttemptRepository.create({ ...input });
+    const attempt = this.tokenAttemptRepository.create({ ...input, ...storeDates({ createdAt: new Date() }) });
     const saved = await this.tokenAttemptRepository.save(attempt);
     return this.toTokenAttempt(saved);
   }
@@ -38,15 +39,18 @@ export class TokenAttemptRepository {
       where.result = query.result;
     }
     if (query.from || query.to) {
-      where.createdAt = {
+      where.$or = [{ createdAt: {
         ...(query.from ? { $gte: query.from } : {}),
         ...(query.to ? { $lte: query.to } : {}),
-      };
+      } }, { createdAtMs: {
+        ...(query.from ? { $gte: query.from.getTime() } : {}),
+        ...(query.to ? { $lte: query.to.getTime() } : {}),
+      } }];
     }
 
     const [rows, total] = await this.tokenAttemptRepository.findAndCount({
       where,
-      order: { createdAt: 'DESC' },
+      order: { createdAtMs: 'DESC', createdAt: 'DESC' },
       skip: (query.page - 1) * query.limit,
       take: query.limit,
     });
@@ -71,7 +75,7 @@ export class TokenAttemptRepository {
       message: attempt.message,
       balanceBefore: attempt.balanceBefore ?? undefined,
       balanceAfter: attempt.balanceAfter ?? undefined,
-      createdAt: attempt.createdAt.toISOString(),
+      createdAt: readIso(attempt.createdAt, attempt.createdAtMs),
     };
   }
 }

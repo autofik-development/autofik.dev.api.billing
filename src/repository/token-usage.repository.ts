@@ -1,3 +1,4 @@
+import { storeDates, readIso } from '../utils/response.util';
 import { Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { ObjectId } from 'mongodb';
@@ -26,13 +27,14 @@ export class TokenUsageRepository {
     billingId: string;
     userRole?: string;
   }): Promise<TokenUsage | undefined> {
-    const usage = this.tokenUsageRepository.create({
+    const usage = this.tokenUsageRepository.create(storeDates({
+      createdAt: new Date(),
       requestId: input.requestId,
       userId: input.userId,
       billingId: input.billingId,
       userRole: input.userRole,  
-      status: 'PENDING',
-    });
+      status: 'PENDING' as const,
+    }));
 
     try {
       const saved = await this.tokenUsageRepository.save(usage);
@@ -64,7 +66,7 @@ export class TokenUsageRepository {
       status: 'DONE',
       balanceBefore,
       balanceAfter,
-      consumedAt,
+      ...storeDates({ consumedAt }, usage.createdAt instanceof Date),
     });
 
     const saved = await this.tokenUsageRepository.save(updated);
@@ -86,8 +88,8 @@ export class TokenUsageRepository {
       status: usage.status,
       balanceBefore: usage.balanceBefore,
       balanceAfter: usage.balanceAfter,
-      consumedAt: usage.consumedAt ? usage.consumedAt.toISOString() : undefined,
-      createdAt: usage.createdAt.toISOString(),
+      consumedAt: readIso(usage.consumedAt, usage.consumedAtMs),
+      createdAt: readIso(usage.createdAt, usage.createdAtMs),
     };
   }
 

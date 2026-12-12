@@ -1,3 +1,4 @@
+import { storeDates, readIso, createdTime } from '../utils/response.util';
 import { Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { randomUUID } from 'crypto';
@@ -8,7 +9,6 @@ import {
   PaymentTransactionEntity,
 } from '../entities/payment.entity';
 import { PaymentStatus } from '../enum';
-import { toIsoTimestamp } from '../utils/response.util';
 
 export interface CreatePaymentRecordInput {
   billingId: string;
@@ -31,7 +31,8 @@ export class PaymentRepository {
   async createPayment(
     input: CreatePaymentRecordInput,
   ): Promise<PaymentTransaction> {
-    const payment = this.paymentRepository.create({
+    const payment = this.paymentRepository.create(storeDates({
+      createdAt: new Date(),
       billingId: this.toObjectId(input.billingId),
       userId: input.userId,
       amount: input.amount,
@@ -43,7 +44,7 @@ export class PaymentRepository {
       receiptKey: input.receiptKey,
       status: input.status,
       paidAt: input.status === 'SUCCESS' ? new Date() : undefined,
-    });
+    }));
 
     const saved = await this.paymentRepository.save(payment);
     return this.toPayment(saved);
@@ -57,7 +58,7 @@ export class PaymentRepository {
     });
 
     const latest = payments.sort(
-      (left, right) => right.createdAt.getTime() - left.createdAt.getTime(),
+      (left, right) => createdTime(right) - createdTime(left),
     )[0];
 
     return latest ? this.toPayment(latest) : undefined;
@@ -78,7 +79,7 @@ export class PaymentRepository {
 
     const updated = this.paymentRepository.merge(payment, {
       status,
-      paidAt,
+      ...storeDates({ paidAt }, payment.createdAt instanceof Date),
     });
     const saved = await this.paymentRepository.save(updated);
     return this.toPayment(saved);
@@ -95,8 +96,8 @@ export class PaymentRepository {
       receiptUrl: payment.receiptUrl,
       receiptKey: payment.receiptKey,
       status: payment.status,
-      paidAt: toIsoTimestamp(payment.paidAt),
-      createdAt: payment.createdAt.toISOString(),
+      paidAt: readIso(payment.paidAt, payment.paidAtMs),
+      createdAt: readIso(payment.createdAt, payment.createdAtMs),
     };
   }
 

@@ -1,3 +1,4 @@
+import { storeDates } from '../../../src/utils/response.util';
 import { ObjectId } from 'mongodb';
 import type { UploadableFile } from '../../../src/utils/s3.service';
 
@@ -41,8 +42,8 @@ export class Scheduler {
 
 type Doc = Record<string, unknown> & {
   id?: ObjectId;
-  createdAt?: Date;
-  updatedAt?: Date;
+  createdAt?: Date | string;
+  updatedAt?: Date | string;
 };
 
 const comparable = (value: unknown): number | undefined =>
@@ -137,10 +138,10 @@ export class FakeMongoCollection<T extends Doc> {
     this.throwIfFailing();
     if (!entity.id) {
       entity.id = new ObjectId();
-      entity.createdAt = this.clock.next();
+      Object.assign(entity, storeDates({ createdAt: this.clock.next() }, typeof entity.createdAt !== 'string'));
     }
     if (this.stampUpdatedAt) {
-      entity.updatedAt = this.clock.next();
+      Object.assign(entity, storeDates({ updatedAt: this.clock.next() }, typeof entity.createdAt !== 'string'));
     }
     this.throwIfDuplicate(entity);
     this.saveCount += 1;
@@ -267,6 +268,9 @@ export class FakeMongoCollection<T extends Doc> {
     return Object.entries(where).every(([key, wanted]) => {
       if (key === '$or' && Array.isArray(wanted)) {
         return wanted.some((clause) => this.matches(doc, clause));
+      }
+      if (wanted && typeof wanted === 'object' && '$in' in wanted && Array.isArray(wanted.$in)) {
+        return wanted.$in.some(item => sameValue(doc[key], item));
       }
       const field = key === '_id' ? 'id' : key;
       return sameValue((doc as Doc)[field], wanted);
