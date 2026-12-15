@@ -169,7 +169,7 @@ export class BillingController {
     this.logger.log(`findMine start userId=${user.id}`);
 
     try {
-      const billings = await this.billingService.listByUser(user.id);
+      const billings = await this.billingService.mobileHistory(user.id);
 
       this.logger.log(
         `findMine success userId=${user.id} count=${billings.length}`,

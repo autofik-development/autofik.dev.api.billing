@@ -2,6 +2,7 @@ import { ObjectId } from 'mongodb';
 import {
   Column,
   Entity,
+  Index,
   ObjectIdColumn,
 } from 'typeorm';
 import type { BillingRequestType, BillingStatus } from '../enum';
@@ -11,6 +12,7 @@ export class BillingEntity {
   @ObjectIdColumn()
   id!: ObjectId;
 
+  @Index()
   @Column()
   userId!: string;
 
