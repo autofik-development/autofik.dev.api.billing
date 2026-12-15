@@ -944,6 +944,10 @@ export class BillingService implements OnModuleInit, OnModuleDestroy {
     return billing;
   }
 
+  async mobileHistory(userId: string): Promise<Billing[]> {
+    return this.billingRepository.mobileHistory(userId);
+  }
+
   async listByUser(userId: string): Promise<Billing[]> {
     return this.billingRepository.findByUserId(userId);
   }

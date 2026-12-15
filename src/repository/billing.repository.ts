@@ -1,5 +1,6 @@
 import { storeDates, readIso, createdTime, parseTimestamp } from '../utils/response.util';
-import { Injectable } from '@nestjs/common';
+import { RedisService } from '../utils/redis.service';
+import { Injectable, Logger } from '@nestjs/common';
 import { createHash } from 'crypto';
 import { InjectRepository } from '@nestjs/typeorm';
 import { ObjectId } from 'mongodb';
@@ -12,12 +13,76 @@ import {
 } from '../entities/billing.entity';
 import { BillingStatus, USABLE_BILLING_STATUSES } from '../enum';
 
+function historyTtlSeconds(): number {
+  const raw = process.env.BILLING_HISTORY_CACHE_TTL_SECONDS?.trim() ?? '';
+  const seconds = Number(raw);
+  return /^\d+$/.test(raw) && seconds > 0 && Number.isSafeInteger(seconds * 1000)
+    ? seconds
+    : 10;
+}
+
 @Injectable()
 export class BillingRepository {
+  private readonly logger = new Logger(BillingRepository.name);
+
   constructor(
     @InjectRepository(BillingEntity)
     private readonly billingRepository: MongoRepository<BillingEntity>,
+    private readonly redis?: RedisService,
   ) {}
+
+  private historyKey(userId: string): string {
+    return 'billing:history:v1:' + userId;
+  }
+
+  private async invalidateHistory(userId: string): Promise<void> {
+    try {
+      await this.redis?.del(this.historyKey(userId));
+    } catch {
+      this.logger.warn('Billing history eviction failed. The entry will expire automatically.');
+    }
+  }
+
+  private async afterWrite<T extends Billing | undefined>(row: T): Promise<T> {
+    if (row) await this.invalidateHistory(row.userId);
+    return row;
+  }
+
+  // Only the mobile history view may use cached data. Eligibility and payment
+  // decisions always use fresh reads. A concurrent write deletes the marker,
+  // preventing an older in-flight read from restoring stale history.
+  async mobileHistory(userId: string): Promise<Billing[]> {
+    if (!this.redis) return this.findByUserId(userId);
+    const key = this.historyKey(userId);
+    const marker = new ObjectId().toHexString();
+    let ownsMarker = false;
+    try {
+      const cached = await this.redis.get<unknown>(key);
+      if (Array.isArray(cached) && cached.length &&
+          cached.every(row => row?.userId === userId && typeof row.id === 'string')) {
+        return cached;
+      }
+      if (cached === undefined) {
+        ownsMarker = await this.redis.setIfAbsent(key, marker, 5);
+      }
+    } catch {
+      this.logger.warn('Billing history cache unavailable');
+    }
+
+    const rows = await this.findByUserId(userId);
+    if (ownsMarker && rows.length) {
+      try {
+        await this.redis.getClient().eval(
+          "if redis.call('GET', KEYS[1]) == ARGV[1] then " +
+          "return redis.call('SET', KEYS[1], ARGV[2], 'EX', ARGV[3]) end return 0",
+          1, key, JSON.stringify(marker), JSON.stringify(rows), historyTtlSeconds(),
+        );
+      } catch {
+        this.logger.warn('Billing history cache fill failed');
+      }
+    }
+    return rows;
+  }
 
   // Keep the original BSON date type when updating pre-rollout documents.
   private async usesLegacyDates(id: string): Promise<boolean> {
@@ -47,7 +112,7 @@ export class BillingRepository {
     }));
 
     const saved = await this.billingRepository.save(billing);
-    return this.toBilling(saved);
+    return this.afterWrite(this.toBilling(saved));
   }
 
   async createIfNotExists(
@@ -90,7 +155,7 @@ export class BillingRepository {
 
     try {
       const saved = await this.billingRepository.save(billing);
-      return this.toBilling(saved);
+      return this.afterWrite(this.toBilling(saved));
     } catch (error) {
       if (this.isDuplicateSourceEvent(error)) {
         return undefined;
@@ -107,7 +172,7 @@ export class BillingRepository {
       ...this.requestFields(input),
       status: 'DRAFT' as const,
     }));
-    return this.toBilling(await this.billingRepository.save(billing));
+    return this.afterWrite(this.toBilling(await this.billingRepository.save(billing)));
   }
 
   async findDraftRequest(subscriptionId: string): Promise<Billing | undefined> {
@@ -132,7 +197,7 @@ export class BillingRepository {
       { $set: storeDates({ ...fields, updatedAt: new Date() }, await this.usesLegacyDates(id)) },
       { returnDocument: 'after' },
     );
-    return updated ? this.findById(id) : undefined;
+    return updated ? this.afterWrite(await this.findById(id)) : undefined;
   }
 
   private requestFields(input: CreateBillingRequestInput) {
@@ -211,7 +276,7 @@ export class BillingRepository {
       );
 
       if (updated) {
-        return this.findById(id);
+        return this.afterWrite(await this.findById(id));
       }
     }
 
@@ -253,7 +318,7 @@ export class BillingRepository {
     }
     const current = await this.findById(id.toHexString());
     if (!current) throw new Error('Free fallback billing was not saved');
-    return current;
+    return this.afterWrite(current);
   }
 
   async findPendingRequestBySubscriptionId(
@@ -326,7 +391,7 @@ export class BillingRepository {
       { returnDocument: 'after' },
     );
 
-    return updated ? this.findById(id) : undefined;
+    return updated ? this.afterWrite(await this.findById(id)) : undefined;
   }
 
   async reject(id: string, reason: string): Promise<Billing | undefined> {
@@ -343,7 +408,7 @@ export class BillingRepository {
     });
 
     const saved = await this.billingRepository.save(updated);
-    return this.toBilling(saved);
+    return this.afterWrite(this.toBilling(saved));
   }
 
   async cancel(id: string, reason: string): Promise<Billing | undefined> {
@@ -362,7 +427,7 @@ export class BillingRepository {
       { returnDocument: 'after' },
     );
 
-    return updated ? this.findById(id) : undefined;
+    return updated ? this.afterWrite(await this.findById(id)) : undefined;
   }
 
   async findById(id: string): Promise<Billing | undefined> {
@@ -422,6 +487,7 @@ export class BillingRepository {
       { returnDocument: 'after' },
     );
 
+    if (updated?.userId) await this.invalidateHistory(updated.userId);
     const balance = (updated as { tokenBalance?: unknown } | null)
       ?.tokenBalance;
     return typeof balance === 'number' ? balance : undefined;
@@ -458,7 +524,7 @@ export class BillingRepository {
     });
 
     const saved = await this.billingRepository.save(updated);
-    return this.toBilling(saved);
+    return this.afterWrite(this.toBilling(saved));
   }
 
   private toBilling(billing: BillingEntity): Billing {
