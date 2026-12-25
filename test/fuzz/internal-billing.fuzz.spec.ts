@@ -26,7 +26,7 @@ silenceLogs();
 
 /**
  * The SOS service's internal routes: verify a customer's billing before a job,
- * then cut exactly one token after it. Behind ServiceKeyMiddleware
+ * then deduct the requested amount after it. Behind ServiceKeyMiddleware
  * (X-Service-Key = SOS_SERVICE_KEY), reached server to server only.
  */
 
@@ -55,7 +55,7 @@ const consume = (
   body: Record<string, unknown>,
   headers = sosKeyHeaders(),
 ) => {
-  const sent: Record<string, unknown> = { userRole: 'GARAGE', ...body };
+  const sent: Record<string, unknown> = { userRole: 'GARAGE', amount: 1, ...body };
   if (sent.userRole === null) {
     delete sent.userRole;
   }
@@ -551,18 +551,66 @@ describe('internal billing routes for the SOS service', () => {
       });
     });
 
-    it('an amount in the body is ignored: still exactly 1', async () => {
-      await seedSubscription(world, { userId: USER, tokensGranted: 10 });
+    it('deducts the requested amount and replays only the same request', async () => {
+      await seedSubscription(world, { userId: USER, tokensGranted: 50 });
+      const request = { userId: USER, requestId: 'job-amount', amount: 20 };
+
+      const first = await consume(app, request);
+      const retry = await consume(app, request);
+      const changed = await consume(app, { ...request, amount: 5 });
+
+      expect(first.status).toBe(200);
+      expect(first.body.data).toMatchObject({ consumed: 20, tokenBalance: 30 });
+      expect(retry.status).toBe(200);
+      expect(retry.body.data).toMatchObject({
+        ...first.body.data,
+        alreadyProcessed: true,
+      });
+      expect(changed.status).toBe(409);
+      expect(balanceOf(world)).toBe(30);
+      const [usage] = [...world.tokenUsageCol.docs.values()];
+      expect(usage).toMatchObject({
+        requestedAmount: 20,
+        balanceBefore: 50,
+        balanceAfter: 30,
+      });
+      const events = world.rabbit.published.filter(
+        (event) => event.routingKey === 'billing.tokens_consumed',
+      );
+      expect(events).toHaveLength(1);
+      expect(events[0].payload).toMatchObject({ consumed: 20, tokenBalance: 30 });
+    });
+
+    it('rejects a charge above the balance without cutting tokens', async () => {
+      await seedSubscription(world, { userId: USER, tokensGranted: 19 });
 
       const res = await consume(app, {
         userId: USER,
-        requestId: 'job-amount',
-        amount: 5,
+        requestId: 'job-too-expensive',
+        amount: 20,
       });
 
-      expect(res.body.data.tokenBalance).toBe(9);
-      expect(balanceOf(world)).toBe(9);
+      expect(res.status).toBe(409);
+      expect(balanceOf(world)).toBe(19);
+      expect(world.tokenUsageCol.docs.size).toBe(0);
     });
+
+    it.each([undefined, 0, -1, 1.5, '20', null, Number.MAX_SAFE_INTEGER + 1])(
+      'rejects invalid amount %p without cutting tokens',
+      async (amount) => {
+        await seedSubscription(world, { userId: USER, tokensGranted: 50 });
+
+        const res = await consume(app, {
+          userId: USER,
+          requestId: 'job-invalid-amount',
+          amount,
+        });
+
+        expect(res.status).toBe(400);
+        expect(balanceOf(world)).toBe(50);
+        expect(world.tokenUsageCol.docs.size).toBe(0);
+      },
+    );
 
     it('the same requestId again replays the first result and never cuts twice', async () => {
       await seedSubscription(world, { userId: USER, tokensGranted: 5 });
@@ -724,6 +772,7 @@ describe('internal billing routes for the SOS service', () => {
                     USER,
                     `job-${i}`,
                     'GARAGE',
+                    1,
                   ),
                 ),
               );
@@ -771,6 +820,7 @@ describe('internal billing routes for the SOS service', () => {
                     USER,
                     'job-same',
                     'GARAGE',
+                    1,
                   ),
                 ),
               );
@@ -822,6 +872,7 @@ describe('internal billing routes for the SOS service', () => {
                     USER,
                     sameRequestId ? 'job-same' : `job-${i}`,
                     'GARAGE',
+                    1,
                   ),
                 ),
               );

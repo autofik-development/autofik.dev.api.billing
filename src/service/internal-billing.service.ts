@@ -43,7 +43,7 @@ export const ROLE_MISMATCH_MESSAGE =
 
 /**
  * What the SOS service calls, server to server (see ServiceKeyMiddleware):
- * verify the customer's plan before a job, then cut exactly one token once the
+ * verify the customer's plan before a job, then deduct tokens once the
  * job is complete. The customer is the SSO uuid SOS got from verify-token.
  */
 @Injectable()
@@ -134,8 +134,8 @@ export class InternalBillingService {
   }
 
   /**
-   * Cuts exactly one token after an SOS job completed. The same requestId
-   * returns the first result (alreadyProcessed) and never cuts twice. Every
+   * Deducts the requested amount after a completed job. Retrying with the
+   * same requestId and amount returns the original result. Every
    * call, whatever its outcome, is written to the admin's attempt log.
    * callerRole is the required `userRole` body field: the customer's SSO role
    * as SOS resolved it (400 when missing, 403 when it does not match the
@@ -145,15 +145,23 @@ export class InternalBillingService {
     userId: unknown,
     requestId: unknown,
     callerRole: unknown,
+    amount: unknown,
   ): Promise<TokenConsumption> {
     try {
       assertUserUuid(userId);
       assertRequestId(requestId);
       const userRole = parseUserRole(callerRole);
+      if (
+        typeof amount !== 'number' ||
+        !Number.isSafeInteger(amount) ||
+        amount < 1
+      ) {
+        throw new BadRequestException('amount must be a positive safe integer');
+      }
 
       const consumption = await this.locks.run(
         `user:${userId.toLowerCase()}`,
-        () => this.consumeOne(userId, requestId, userRole),
+        () => this.consume(userId, requestId, userRole, amount),
       );
       await this.recordAttempt({
         requestId,
@@ -167,9 +175,7 @@ export class InternalBillingService {
           : 'Token consumed successfully',
         balanceBefore: consumption.alreadyProcessed
           ? undefined
-          : consumption.consumed === 0
-            ? consumption.tokenBalance
-            : consumption.tokenBalance + 1,
+          : consumption.tokenBalance + consumption.consumed,
         balanceAfter: consumption.tokenBalance,
       });
       return consumption;
@@ -184,21 +190,22 @@ export class InternalBillingService {
     return this.tokenAttemptRepository.findPage(parseTokenAttemptQuery(raw));
   }
 
-  private async consumeOne(
+  private async consume(
     userId: string,
     requestId: string,
     userRole: string,
+    amount: number,
   ): Promise<TokenConsumption> {
     const previous = await this.tokenUsageRepository.findByRequestId(requestId);
     if (previous) {
-      return this.replay(previous, userId, userRole);
+      return this.replay(previous, userId, userRole, amount);
     }
 
     // Checked again here, not trusted from an earlier verify: the balance or
     // the expiry may have changed while the SOS job ran.
     const now = new Date();
     const snapshot = await this.currentSnapshot(userId);
-    this.assertCanConsume(snapshot, now);
+    this.assertCanConsume(snapshot, now, amount);
     this.assertRoleMatches(snapshot, userId, userRole);
 
     const reservation = await this.tokenUsageRepository.reserve({
@@ -206,13 +213,14 @@ export class InternalBillingService {
       userId,
       billingId: snapshot.id,
       userRole,
+      requestedAmount: amount,
     });
     if (!reservation) {
       // Another instance claimed this requestId between the look-up and the
       // insert.
       const winner = await this.tokenUsageRepository.findByRequestId(requestId);
       if (winner) {
-        return this.replay(winner, userId, userRole);
+        return this.replay(winner, userId, userRole, amount);
       }
       throw new ConflictException('requestId is already being processed');
     }
@@ -242,29 +250,41 @@ export class InternalBillingService {
       };
     }
 
-    const balanceAfter = await this.billingRepository.consumeOneToken(
+    const balanceAfter = await this.billingRepository.consumeTokens(
       snapshot.id,
       now,
+      amount,
     );
     if (balanceAfter === undefined) {
-      // Lost the race for the last token (or the plan lapsed): nothing was
-      // cut, so free the requestId for a retry and say why.
+      // The balance or plan changed before the write. Release the requestId
+      // so the caller can retry.
       await this.tokenUsageRepository.release(reservation.id);
-      this.assertCanConsume(await this.currentSnapshot(userId), new Date());
+      this.assertCanConsume(
+        await this.currentSnapshot(userId),
+        new Date(),
+        amount,
+      );
       throw new ConflictException('No tokens left');
     }
 
     const usage = await this.tokenUsageRepository.complete(
       reservation.id,
-      balanceAfter + 1,
+      balanceAfter + amount,
       balanceAfter,
       now,
     );
 
     await this.evictCache(snapshot.id);
-    this.publishConsumed(snapshot, requestId, balanceAfter, now, userRole);
+    this.publishConsumed(
+      snapshot,
+      requestId,
+      balanceAfter,
+      now,
+      userRole,
+      amount,
+    );
     this.logger.log(
-      `token consumed userId=${userId} billingId=${snapshot.id} requestId=${requestId} userRole=${userRole} balance=${balanceAfter + 1}->${balanceAfter}`,
+      `token consumed userId=${userId} billingId=${snapshot.id} requestId=${requestId} userRole=${userRole} balance=${balanceAfter + amount}->${balanceAfter}`,
     );
 
     return {
@@ -272,7 +292,7 @@ export class InternalBillingService {
       billingId: snapshot.id,
       userRole,
       requestId,
-      consumed: 1,
+      consumed: amount,
       tokenBalance: balanceAfter,
       consumedAt: usage?.consumedAt ?? now.toISOString(),
       alreadyProcessed: false,
@@ -283,6 +303,7 @@ export class InternalBillingService {
     usage: TokenUsage,
     userId: string,
     userRole: string,
+    amount: number,
   ): TokenConsumption {
     if (usage.userId !== userId) {
       throw new ConflictException(
@@ -293,12 +314,23 @@ export class InternalBillingService {
       throw new ConflictException('requestId is already being processed');
     }
 
+    const balanceDifference =
+      (usage.balanceBefore ?? usage.balanceAfter) - usage.balanceAfter;
+    // Older records only stored the balances, so use their actual deduction
+    // when present. A legacy unlimited record has no requested amount.
+    const originalAmount = usage.requestedAmount ?? (balanceDifference || undefined);
+    if (originalAmount !== undefined && originalAmount !== amount) {
+      throw new ConflictException(
+        'requestId was already used with a different amount',
+      );
+    }
+
     return {
       userId,
       billingId: usage.billingId,
       userRole,
       requestId: usage.requestId,
-      consumed: usage.balanceBefore === usage.balanceAfter ? 0 : 1,
+      consumed: balanceDifference === 0 ? 0 : (usage.requestedAmount ?? balanceDifference),
       tokenBalance: usage.balanceAfter,
       consumedAt: usage.consumedAt ?? usage.createdAt,
       alreadyProcessed: true,
@@ -308,6 +340,7 @@ export class InternalBillingService {
   private assertCanConsume(
     snapshot: Billing | undefined,
     now: Date,
+    amount: number,
   ): asserts snapshot is Billing {
     if (!snapshot) {
       throw new NotFoundException('No active billing for this user');
@@ -315,7 +348,7 @@ export class InternalBillingService {
     if (!USABLE_BILLING_STATUSES.includes(snapshot.status) || this.isExpired(snapshot, now)) {
       throw new ForbiddenException('Plan has expired');
     }
-    if (!this.isUnlimited(snapshot) && (snapshot.tokenBalance ?? 0) < 1) {
+    if (!this.isUnlimited(snapshot) && (snapshot.tokenBalance ?? 0) < amount) {
       throw new ConflictException('No tokens left');
     }
   }
@@ -347,6 +380,7 @@ export class InternalBillingService {
     tokenBalance: number,
     consumedAt: Date,
     userRole: string,
+    amount: number,
   ): void {
     const event: TokensConsumedEvent = {
       eventType: 'billing.tokens_consumed',
@@ -356,7 +390,7 @@ export class InternalBillingService {
       billingId: billing.id,
       userRole,
       requestId,
-      consumed: 1,
+      consumed: amount,
       tokenBalance,
       consumedAt: consumedAt.toISOString(),
     };

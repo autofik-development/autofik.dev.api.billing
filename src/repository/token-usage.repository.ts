@@ -26,6 +26,7 @@ export class TokenUsageRepository {
     userId: string;
     billingId: string;
     userRole?: string;
+    requestedAmount: number;
   }): Promise<TokenUsage | undefined> {
     const usage = this.tokenUsageRepository.create(storeDates({
       createdAt: new Date(),
@@ -33,6 +34,7 @@ export class TokenUsageRepository {
       userId: input.userId,
       billingId: input.billingId,
       userRole: input.userRole,  
+      requestedAmount: input.requestedAmount,
       status: 'PENDING' as const,
     }));
 
@@ -85,6 +87,7 @@ export class TokenUsageRepository {
       userId: usage.userId,
       billingId: usage.billingId,
       userRole: usage.userRole, 
+      requestedAmount: usage.requestedAmount,
       status: usage.status,
       balanceBefore: usage.balanceBefore,
       balanceAfter: usage.balanceAfter,

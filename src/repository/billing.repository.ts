@@ -468,22 +468,24 @@ export class BillingRepository {
   }
 
   /**
-   * Takes exactly one token off a PAID, unexpired billing in a single atomic
-   * update: two concurrent cuts can never both take the last token, and the
-   * balance never goes below 0 - also across service instances, which the
-   * in-process lock does not cover. Returns the balance after the cut, or
+   * Deducts tokens from an eligible billing in a single atomic update, so
+   * concurrent requests cannot overdraw the balance. Returns the new balance, or
    * undefined when the row no longer qualifies.
    */
-  async consumeOneToken(id: string, now: Date): Promise<number | undefined> {
+  async consumeTokens(
+    id: string,
+    now: Date,
+    amount: number,
+  ): Promise<number | undefined> {
     const legacy = await this.usesLegacyDates(id);
     const updated = await this.billingRepository.findOneAndUpdate(
       {
         _id: new ObjectId(id),
         status: { $in: USABLE_BILLING_STATUSES },
-        tokenBalance: { $gte: 1 },
+        tokenBalance: { $gte: amount },
         ...(legacy ? { expAt: { $gt: now } } : { expAtMs: { $gt: now.getTime() } }),
       },
-      { $inc: { tokenBalance: -1 }, $set: storeDates({ updatedAt: now }, legacy) },
+      { $inc: { tokenBalance: -amount }, $set: storeDates({ updatedAt: now }, legacy) },
       { returnDocument: 'after' },
     );
 

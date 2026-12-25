@@ -9,9 +9,8 @@ import {
 export type TokenUsageStatus = 'PENDING' | 'DONE';
 
 /**
- * One token consumed by the SOS service. requestId is SOS's own job id: the
- * unique index makes a retried consume (same requestId) return the first
- * result instead of cutting a second token, even across service instances.
+ * Token usage for a completed job. The unique requestId index prevents a
+ * retry from charging twice, even across service instances.
  * The row is also the audit trail of every cut.
  */
 @Entity('token_usages')
@@ -32,7 +31,10 @@ export class TokenUsageEntity {
   @Column({ nullable: true })
   userRole?: string;
 
-  /** PENDING while the cut is in flight, DONE once the balance was decremented. */
+  @Column({ nullable: true })
+  requestedAmount?: number;
+
+  /** PENDING while usage is being recorded, DONE once it is finalized. */
   @Column()
   status!: TokenUsageStatus;
 
@@ -61,6 +63,7 @@ export interface TokenUsage {
   userId: string;
   billingId: string;
   userRole?: string;
+  requestedAmount?: number;
   status: TokenUsageStatus;
   balanceBefore?: number;
   balanceAfter?: number;
@@ -90,7 +93,7 @@ export interface TokenConsumption {
   billingId: string;
   userRole?: string;
   requestId: string;
-  consumed: 0 | 1;
+  consumed: number;
   tokenBalance: number;
   consumedAt: string;
   alreadyProcessed: boolean;
@@ -105,7 +108,7 @@ export interface TokensConsumedEvent {
   billingId: string;
   userRole?: string;
   requestId: string;
-  consumed: 0 | 1;
+  consumed: number;
   /** Absolute balance after the cut, as approve/renew events carry it. */
   tokenBalance: number;
   consumedAt: string;

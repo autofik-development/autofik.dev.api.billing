@@ -660,7 +660,7 @@ describe('regression: admin / reject / payment inputs', () => {
     expect(current).toMatchObject({ status: 'PAID', state: 'CANCELLED' });
     const billing = await ctx.world.internalBillingService.verify(owner, 'GARAGE');
     expect(billing).toMatchObject({ canUse: true, tokenBalance: 50 });
-    await expect(ctx.world.internalBillingService.consumeToken(owner, 'job-before-expiry', 'GARAGE'))
+    await expect(ctx.world.internalBillingService.consumeToken(owner, 'job-before-expiry', 'GARAGE', 1))
       .resolves.toMatchObject({ tokenBalance: 49 });
     expect(ctx.world.rabbit.byKey('billing.subscription_expired')).toHaveLength(0);
 
@@ -673,7 +673,7 @@ describe('regression: admin / reject / payment inputs', () => {
 
     await expect(ctx.world.internalBillingService.verify(owner, 'GARAGE'))
       .resolves.toMatchObject({ canUse: false, expired: true });
-    await expect(ctx.world.internalBillingService.consumeToken(owner, 'job-after-expiry', 'GARAGE'))
+    await expect(ctx.world.internalBillingService.consumeToken(owner, 'job-after-expiry', 'GARAGE', 1))
       .rejects.toThrow('Plan has expired');
     await expect(ctx.world.billingService.getCurrentSubscription(owner, subscriptionId))
       .resolves.toMatchObject({ status: 'EXPIRED', state: 'CANCELLED' });
