@@ -69,7 +69,7 @@ test('payment submission and token consumption invalidate history', async () => 
   await repo.mobileHistory('alice');
   await repo.submitDraftRequest(row.id);
   await repo.mobileHistory('alice');
-  await repo.consumeOneToken(row.id, new Date());
+  await repo.consumeTokens(row.id, new Date(), 1);
   await repo.mobileHistory('alice');
   expect(read).toHaveBeenCalledTimes(3);
 });
@@ -77,7 +77,7 @@ test('payment submission and token consumption invalidate history', async () => 
 test('a write during a cache miss prevents stale refill', async () => {
   const { repo, read, row } = setup();
   read.mockImplementationOnce(async () => {
-    await repo.consumeOneToken(row.id, new Date());
+    await repo.consumeTokens(row.id, new Date(), 1);
     return [row] as never;
   });
   await repo.mobileHistory('alice');

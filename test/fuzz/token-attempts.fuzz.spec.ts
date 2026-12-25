@@ -28,7 +28,7 @@ const consume = (app: INestApplication, body: Record<string, unknown>) =>
   http(app)
     .post('/internal/billings/tokens/consume')
     .set(sosKeyHeaders())
-    .send({ userRole: 'GARAGE', ...body });
+    .send({ userRole: 'GARAGE', amount: 1, ...body });
 
 const adminToken = 'test-admin-token';
 const attempts = (

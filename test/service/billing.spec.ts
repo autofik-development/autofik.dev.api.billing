@@ -1078,7 +1078,7 @@ describe('Billing repository timestamps', () => {
 
   it.each([true, false])('keeps atomic expiration comparisons for legacy=%s', async legacy => {
     mongo.findOneBy.mockResolvedValue({ createdAt: legacy ? instant : '2026-12-10 22:40:32' });
-    await repo.consumeOneToken(id.toHexString(), instant);
+    await repo.consumeTokens(id.toHexString(), instant, 1);
     const [filter, update] = mongo.findOneAndUpdate.mock.calls.at(-1);
     expect(filter).toMatchObject(legacy
       ? { expAt: { $gt: instant } }

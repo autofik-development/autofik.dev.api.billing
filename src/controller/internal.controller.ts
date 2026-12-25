@@ -42,7 +42,7 @@ const CONSUME_SCHEMA = envelope({
     billingId: { type: 'string' },
     userRole: { type: 'string', example: 'GARAGE' },
     requestId: { type: 'string', example: 'sos-job-8f2c1a' },
-    consumed: { type: 'number', example: 1 },
+    consumed: { type: 'integer', example: 20 },
     tokenBalance: {
       type: 'number',
       example: 11,
@@ -105,7 +105,7 @@ export class InternalBillingController {
   @Post('tokens/consume')
   @HttpCode(200)
   @ApiOperation({
-    summary: 'Cut exactly one token after an SOS job completed',
+    summary: 'Deduct tokens after a completed job',
   })
   @ApiHeader({
     name: 'X-Service-Key',
@@ -116,7 +116,7 @@ export class InternalBillingController {
   @ApiBody({
     schema: {
       type: 'object',
-      required: ['userId', 'requestId', 'userRole'],
+      required: ['userId', 'requestId', 'userRole', 'amount'],
       properties: {
         userId: { type: 'string', description: "The customer's SSO uuid" },
         requestId: {
@@ -128,6 +128,13 @@ export class InternalBillingController {
           type: 'string',
           description: "The customer's role from SSO (e.g. GARAGE)",
         },
+        amount: {
+          type: 'integer',
+          minimum: 1,
+          maximum: Number.MAX_SAFE_INTEGER,
+          example: 20,
+          description: 'Number of tokens to deduct',
+        },
       },
     },
   })
@@ -136,6 +143,7 @@ export class InternalBillingController {
     @Body('userId') userId: unknown,
     @Body('requestId') requestId: unknown,
     @Body('userRole') userRole: unknown,
+    @Body('amount') amount: unknown,
   ) {
     this.logger.log(
       `consume start userId=${logValue(userId)} requestId=${logValue(requestId)} userRole=${logValue(userRole)}`,
@@ -146,6 +154,7 @@ export class InternalBillingController {
         userId,
         requestId,
         userRole,
+        amount,
       );
 
       this.logger.log(

@@ -77,23 +77,24 @@ customer's SSO **uuid**, which SOS gets from SSO verify-token.
    rewritten by a new approval, renewal or plan change.
 
 2. **After the job completed** - `POST /internal/billings/tokens/consume` with
-   `{ "userId": "<uuid>", "requestId": "<SOS job id>" }` cuts exactly one
-   token (an `amount` field is ignored) and answers the balance after the cut.
-   A retry with the same `requestId` returns the first result with
-   `alreadyProcessed: true` and never cuts twice. The cut is one atomic Mongo
+   `{ "userId": "<uuid>", "requestId": "<SOS job id>", "userRole": "GARAGE", "amount": 20 }`
+   deducts the requested positive integer amount and returns the new balance.
+   The amount is required. Unlimited plans deduct zero. A retry with
+   the same `requestId` and amount returns the original result with
+   `alreadyProcessed: true`. The cut is one atomic Mongo
    update, so concurrent jobs can never take more tokens than there are.
    Billing then publishes `billing.tokens_consumed` with the new balance.
 
    | Status | When (nothing is cut) |
    |---|---|
-   | 400 | `userId` not a uuid, `requestId` missing or not 1-128 of `A-Z a-z 0-9 _ . : -` |
+   | 400 | `userId` not a uuid, `requestId` missing or invalid, or role or amount missing or invalid |
    | 401 | missing or wrong `X-Service-Key` |
    | 403 | `Plan has expired` |
    | 404 | `No active billing for this user` |
-   | 409 | `No tokens left`, or the `requestId` belongs to another user |
+   | 409 | `No tokens left`, or the `requestId` was used with a different amount or user |
 
 Every cut is recorded in the `token_usages` collection (`requestId` unique,
-balance before/after).
+requested amount and balance before/after).
 
 ### Admin: log of every cut attempt
 

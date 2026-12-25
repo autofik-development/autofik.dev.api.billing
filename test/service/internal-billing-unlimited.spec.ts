@@ -29,7 +29,7 @@ function makeBilling(overrides: Partial<Billing> = {}): Billing {
 function createService(snapshot: Billing | undefined) {
   const billingRepository = {
     findLatestByUserId: jest.fn().mockResolvedValue(snapshot),
-    consumeOneToken: jest.fn(),
+    consumeTokens: jest.fn(),
   };
   const tokenUsageRepository = {
     findByRequestId: jest.fn().mockResolvedValue(undefined),
@@ -96,7 +96,7 @@ describe('InternalBillingService - Unlimited / Yearly Pass', () => {
     const { service, billingRepository, tokenUsageRepository, rabbitMQService } =
       createService(makeBilling({ isUnlimited: true, tokenBalance: 0 }));
 
-    const result = await service.consumeToken(USER_ID, 'job-unlimited-1', 'CUSTOMER');
+    const result = await service.consumeToken(USER_ID, 'job-unlimited-1', 'CUSTOMER', 20);
 
     expect(result).toMatchObject({
       userId: USER_ID,
@@ -104,7 +104,7 @@ describe('InternalBillingService - Unlimited / Yearly Pass', () => {
       tokenBalance: 0,
       alreadyProcessed: false,
     });
-    expect(billingRepository.consumeOneToken).not.toHaveBeenCalled();
+    expect(billingRepository.consumeTokens).not.toHaveBeenCalled();
     expect(tokenUsageRepository.complete).toHaveBeenCalledWith(
       'usage-1',
       0,
@@ -120,7 +120,7 @@ describe('InternalBillingService - Unlimited / Yearly Pass', () => {
     );
 
     await expect(
-      service.consumeToken(USER_ID, 'job-expired-1', 'CUSTOMER'),
+      service.consumeToken(USER_ID, 'job-expired-1', 'CUSTOMER', 20),
     ).rejects.toThrow(ForbiddenException);
   });
 
@@ -133,7 +133,7 @@ describe('InternalBillingService - Unlimited / Yearly Pass', () => {
     expect(verifyResult.canUse).toBe(false);
 
     await expect(
-      service.consumeToken(USER_ID, 'job-limited-1', 'MECHANIC'),
+      service.consumeToken(USER_ID, 'job-limited-1', 'MECHANIC', 1),
     ).rejects.toThrow(ConflictException);
   });
 });
